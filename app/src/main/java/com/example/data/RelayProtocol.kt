@@ -152,7 +152,7 @@ class RelayProtocolClient(private val gatewayId: String, private val pinnedGatew
         return JSONObject(String(plaintext, Charsets.UTF_8))
     }
 
-    private class CryptoSession(gatewayId: String, material: ByteArray, isClient: Boolean) {
+    private class CryptoSession(private val gatewayId: String, material: ByteArray, isClient: Boolean) {
         private val sendKey = if (isClient) material.copyOfRange(0, 32) else material.copyOfRange(32, 64)
         private val receiveKey = if (isClient) material.copyOfRange(32, 64) else material.copyOfRange(0, 32)
         private val sendPrefix = if (isClient) material.copyOfRange(64, 68) else material.copyOfRange(68, 72)
