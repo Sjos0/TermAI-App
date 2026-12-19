@@ -50,8 +50,4 @@ jobs:
           VERSION=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -1)
           TAG="v${VERSION}"
           if gh release view "$TAG" >/dev/null 2>&1; then TAG="$TAG-build.${GITHUB_RUN_NUMBER}"; fi
-          gh release create "$TAG" termai-remoto.apk \\
-            --target "$(git rev-parse HEAD)" \\
-            --title "TermAI Remoto $TAG" \\
-            --notes "APK de prévia do cliente Android. Assinado com chave debug gerada pelo CI; destinado a testes, não é um APK de atualização de produção assinado com a chave privada de distribuição." \\
-            --prerelease
+          gh release create "$TAG" termai-remoto.apk --target "$(git rev-parse HEAD)" --title "TermAI Remoto $TAG" --notes "APK de prévia do cliente Android. Assinado com chave debug gerada pelo CI; destinado a testes, não é um APK de atualização de produção assinado com a chave privada de distribuição." --prerelease
