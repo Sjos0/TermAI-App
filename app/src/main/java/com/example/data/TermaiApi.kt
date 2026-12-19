@@ -430,6 +430,28 @@ class TermaiApi(
             }
         }
 
+    /** Exchanges a one-time six-digit Gateway code directly over the HTTPS bridge. */
+    suspend fun pairDirect(baseUrl: String, pairingCode: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+            if (!isPairingCode(pairingCode)) {
+                return@withContext Result.Error("Código de pareamento inválido. Informe os seis dígitos exibidos pelo Gateway.")
+            }
+            val payload = JSONObject().put("code", pairingCode).toString()
+            val request = requestBuilder("$url/api/v1/pair", "")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            executeJson(request) { body ->
+                val accessToken = runCatching { JSONObject(body).optString("accessToken").trim() }
+                    .getOrDefault("")
+                if (accessToken.isEmpty()) {
+                    Result.Error("O Gateway não retornou o token do dispositivo.")
+                } else {
+                    Result.Success(accessToken)
+                }
+            }
+        }
+
     /** Executes a Gateway JSON resource over the authenticated encrypted relay session. */
     suspend fun requestViaRelay(
         inviteUri: String,
@@ -676,6 +698,8 @@ class TermaiApi(
                 relayInviteByHost[relayHost(invite)] = canonical
             }
         }
+
+        fun isPairingCode(value: String): Boolean = value.matches(Regex("^[0-9]{6}$"))
 
         fun normalizeBaseUrl(raw: String): String? {
             val trimmed = raw.trim()
