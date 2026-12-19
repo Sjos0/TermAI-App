@@ -168,7 +168,7 @@ class RelayProtocolClient(private val gatewayId: String, private val pinnedGatew
             val sequence = sendSequence++
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(sendKey, "AES"), GCMParameterSpec(128, nonce(sendPrefix, sequence)))
-            cipher.updateAAD(aad(gatewayId, sendDirection, sequence))
+            cipher.updateAAD("termai-relay-v1\\u0000$gatewayId\\u0000$sendDirection\\u0000$sequence".toByteArray(Charsets.UTF_8))
             val encrypted = cipher.doFinal(plaintext)
             return byteArrayOf(FRAME_ENCRYPTED) + ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(sequence).array() + encrypted
         }
@@ -180,7 +180,7 @@ class RelayProtocolClient(private val gatewayId: String, private val pinnedGatew
             require(sequence == receiveSequence) { "replay_or_out_of_order_frame" }
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(receiveKey, "AES"), GCMParameterSpec(128, nonce(receivePrefix, sequence)))
-            cipher.updateAAD(aad(gatewayId, receiveDirection, sequence))
+            cipher.updateAAD("termai-relay-v1\\u0000$gatewayId\\u0000$receiveDirection\\u0000$sequence".toByteArray(Charsets.UTF_8))
             val plaintext = cipher.doFinal(frame, 9, frame.size - 9)
             receiveSequence += 1
             return plaintext
@@ -189,8 +189,6 @@ class RelayProtocolClient(private val gatewayId: String, private val pinnedGatew
         private fun nonce(prefix: ByteArray, sequence: Long): ByteArray =
             prefix + ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(sequence).array()
 
-        private fun aad(gatewayId: String, direction: String, sequence: Long): ByteArray =
-            "termai-relay-v1\u0000$gatewayId\u0000$direction\u0000$sequence".toByteArray(Charsets.UTF_8)
     }
 
     companion object {
