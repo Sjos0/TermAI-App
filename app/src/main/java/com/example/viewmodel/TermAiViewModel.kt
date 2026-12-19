@@ -1,0 +1,896 @@
+package com.example.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AiModel
+import com.example.data.AppRoute
+import com.example.data.ApprovalStatus
+import com.example.data.ChatItem
+import com.example.data.ChatSession
+import com.example.data.ConnectionState
+import com.example.data.FontSizeOption
+import com.example.data.LocalCacheDb
+import com.example.data.MainTab
+import com.example.data.MessageSendState
+import com.example.data.PreferencesStore
+import com.example.data.SessionStatus
+import com.example.data.SettingsState
+import com.example.data.TermAiUiState
+import com.example.data.TermaiApi
+import com.example.data.TermaiNotifications
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import okhttp3.Call
+
+class TermAiViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = PreferencesStore(application)
+    private val cacheDb = LocalCacheDb(application)
+    private val api = TermaiApi()
+
+    private val streamingJobs = mutableMapOf<String, Job>()
+    private val activeCalls = mutableMapOf<String, Call>()
+    private var isAppInForeground = true
+
+    private val _uiState: MutableStateFlow<TermAiUiState>
+    val uiState: StateFlow<TermAiUiState>
+
+    init {
+        val savedUrl = prefs.serverUrl
+        val savedToken = prefs.accessToken
+        val hasSavedConnection = prefs.hasConnectedOnce && savedUrl.isNotBlank() && savedToken.isNotBlank()
+        val cachedSessions = runCatching { cacheDb.loadSessions() }.getOrDefault(emptyList())
+        val cachedModels = runCatching { cacheDb.loadModels() }.getOrDefault(emptyList())
+        val cacheBytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
+
+        _uiState = MutableStateFlow(
+            TermAiUiState(
+                route = if (hasSavedConnection) AppRoute.MainShell else AppRoute.Connection(fromSettings = false),
+                connection = ConnectionState(
+                    serverUrl = savedUrl,
+                    accessToken = savedToken,
+                    isConnected = hasSavedConnection,
+                    latencyMs = prefs.lastLatencyMs,
+                    termaiVersion = prefs.bridgeVersion,
+                ),
+                settings = SettingsState(
+                    isDarkTheme = prefs.isDarkTheme,
+                    fontSize = prefs.fontSize,
+                    cacheSizeBytes = cacheBytes,
+                    lastTestLatencyMs = prefs.lastLatencyMs,
+                    notificationsEnabled = prefs.notificationsEnabled,
+                ),
+                sessions = cachedSessions,
+                models = cachedModels,
+            )
+        )
+        uiState = _uiState.asStateFlow()
+
+        if (hasSavedConnection) {
+            refreshSessions()
+            loadModels()
+        }
+    }
+
+    fun updateServerUrl(url: String) {
+        _uiState.update { state ->
+            state.copy(
+                connection = state.connection.copy(
+                    serverUrl = url,
+                    errorMessage = null,
+                )
+            )
+        }
+    }
+
+    fun updateAccessToken(token: String) {
+        _uiState.update { state ->
+            state.copy(
+                connection = state.connection.copy(
+                    accessToken = token,
+                    errorMessage = null,
+                )
+            )
+        }
+    }
+
+    fun connectAndTest() {
+        val current = _uiState.value.connection
+        val url = current.serverUrl.trim().trimEnd('/')
+        val token = current.accessToken.trim()
+
+        if (TermaiApi.normalizeBaseUrl(url) == null) {
+            _uiState.update {
+                it.copy(
+                    connection = it.connection.copy(
+                        isConnected = false,
+                        errorMessage = "Endereço inválido. Use http:// ou https://.",
+                    )
+                )
+            }
+            return
+        }
+        if (token.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    connection = it.connection.copy(
+                        isConnected = false,
+                        errorMessage = "Informe o token de acesso da ponte.",
+                    )
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    connection = it.connection.copy(
+                        serverUrl = url,
+                        accessToken = token,
+                        isTesting = true,
+                        errorMessage = null,
+                    )
+                )
+            }
+            when (val res = api.health(url, token)) {
+                is TermaiApi.Result.Success -> {
+                    prefs.serverUrl = url
+                    prefs.accessToken = token
+                    prefs.hasConnectedOnce = true
+                    prefs.bridgeVersion = res.data.termaiVersion
+                    prefs.lastLatencyMs = res.data.latencyMs
+
+                    _uiState.update {
+                        it.copy(
+                            connection = it.connection.copy(
+                                isTesting = false,
+                                isConnected = true,
+                                latencyMs = res.data.latencyMs,
+                                termaiVersion = res.data.termaiVersion,
+                                errorMessage = null,
+                            ),
+                            settings = it.settings.copy(
+                                lastTestLatencyMs = res.data.latencyMs,
+                                testStatusMessage = "Conectado · ${res.data.latencyMs} ms",
+                            ),
+                            isOffline = false,
+                            offlineBannerMessage = null,
+                            route = AppRoute.MainShell,
+                            selectedTab = MainTab.CONVERSATIONS,
+                        )
+                    }
+                    refreshSessions()
+                    loadModels()
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            connection = it.connection.copy(
+                                isTesting = false,
+                                isConnected = false,
+                                errorMessage = res.message,
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openConnectionEditor() {
+        _uiState.update { it.copy(route = AppRoute.Connection(fromSettings = true)) }
+    }
+
+    fun selectTab(tab: MainTab) {
+        _uiState.update {
+            it.copy(
+                selectedTab = tab,
+                route = AppRoute.MainShell,
+            )
+        }
+        if (tab == MainTab.MODELS && _uiState.value.models.isEmpty()) {
+            loadModels()
+        }
+    }
+
+    fun openSession(sessionId: String) {
+        // Garante isolamento: carrega do cache apenas o histórico desta sessão
+        val cachedMessages = runCatching { cacheDb.loadMessages(sessionId) }.getOrDefault(emptyList())
+        _uiState.update { state ->
+            state.copy(
+                route = AppRoute.Chat(sessionId),
+                chatDraft = "",
+                sessions = state.sessions.map { s ->
+                    if (s.id == sessionId && s.messages.isEmpty() && cachedMessages.isNotEmpty()) {
+                        s.copy(messages = cachedMessages)
+                    } else {
+                        s
+                    }
+                },
+            )
+        }
+        fetchMessages(sessionId)
+    }
+
+    fun navigateBack() {
+        _uiState.update { state ->
+            when (val r = state.route) {
+                is AppRoute.Chat -> state.copy(
+                    route = AppRoute.MainShell,
+                    chatDraft = "",
+                )
+                is AppRoute.Connection -> if (r.fromSettings) {
+                    state.copy(route = AppRoute.MainShell, selectedTab = MainTab.SETTINGS)
+                } else {
+                    state
+                }
+                AppRoute.MainShell -> state
+            }
+        }
+    }
+
+    fun refreshSessions() {
+        val conn = _uiState.value.connection
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) return
+        if (_uiState.value.isRefreshingSessions) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshingSessions = true) }
+            when (val res = api.getSessions(conn.serverUrl, conn.accessToken)) {
+                is TermaiApi.Result.Success -> {
+                    val existingMap = _uiState.value.sessions.associateBy { it.id }
+                    val merged = res.data.map { remote ->
+                        val local = existingMap[remote.id]
+                        if (local != null) {
+                            remote.copy(
+                                status = if (local.status == SessionStatus.GENERATING ||
+                                    local.status == SessionStatus.WAITING_APPROVAL
+                                ) local.status else remote.status,
+                                messages = local.messages,
+                            )
+                        } else {
+                            remote
+                        }
+                    }
+                    runCatching { cacheDb.saveSessions(merged) }
+                    val cacheBytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
+                    _uiState.update {
+                        it.copy(
+                            sessions = merged,
+                            isRefreshingSessions = false,
+                            isOffline = false,
+                            offlineBannerMessage = null,
+                            lastSyncTime = currentTimeLabel(),
+                            connection = it.connection.copy(isConnected = true),
+                            settings = it.settings.copy(cacheSizeBytes = cacheBytes),
+                        )
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isRefreshingSessions = false,
+                            isOffline = res.isNetworkError,
+                            offlineBannerMessage = if (res.isNetworkError) {
+                                "Sem conexão · Exibindo cache local"
+                            } else {
+                                res.message
+                            },
+                            connection = it.connection.copy(isConnected = !res.isNetworkError),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun fetchMessages(sessionId: String) {
+        val conn = _uiState.value.connection
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMessages = true) }
+            when (val res = api.getMessages(conn.serverUrl, conn.accessToken, sessionId)) {
+                is TermaiApi.Result.Success -> {
+                    val messages = res.data
+                    runCatching { cacheDb.saveMessages(sessionId, messages) }
+                    val cacheBytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
+                    _uiState.update { state ->
+                        val hasPendingApproval = messages.any {
+                            it is ChatItem.ApprovalRequest && it.status == ApprovalStatus.PENDING
+                        }
+                        state.copy(
+                            isLoadingMessages = false,
+                            isOffline = false,
+                            offlineBannerMessage = null,
+                            settings = state.settings.copy(cacheSizeBytes = cacheBytes),
+                            sessions = state.sessions.map { s ->
+                                if (s.id == sessionId) {
+                                    s.copy(
+                                        messages = messages,
+                                        status = if (hasPendingApproval) {
+                                            SessionStatus.WAITING_APPROVAL
+                                        } else if (s.status == SessionStatus.GENERATING) {
+                                            SessionStatus.GENERATING
+                                        } else {
+                                            SessionStatus.IDLE
+                                        },
+                                    )
+                                } else {
+                                    s
+                                }
+                            },
+                        )
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingMessages = false,
+                            isOffline = res.isNetworkError,
+                            offlineBannerMessage = if (res.isNetworkError) {
+                                "Sem conexão · Exibindo cache local"
+                            } else {
+                                res.message
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun createNewConversation() {
+        val conn = _uiState.value.connection
+        if (_uiState.value.isCreatingSession) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCreatingSession = true) }
+            when (val res = api.createSession(conn.serverUrl, conn.accessToken)) {
+                is TermaiApi.Result.Success -> {
+                    val newSession = ChatSession(
+                        id = res.data,
+                        title = "Nova conversa",
+                        preview = "",
+                        timestampLabel = currentTimeLabel(),
+                        status = SessionStatus.ACTIVE,
+                        messages = emptyList(),
+                    )
+                    val updatedList = listOf(newSession) + _uiState.value.sessions
+                    runCatching { cacheDb.saveSessions(updatedList) }
+                    _uiState.update {
+                        it.copy(
+                            isCreatingSession = false,
+                            sessions = updatedList,
+                            route = AppRoute.Chat(newSession.id),
+                            chatDraft = "",
+                            isOffline = false,
+                            offlineBannerMessage = null,
+                        )
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isCreatingSession = false,
+                            isOffline = res.isNetworkError,
+                            offlineBannerMessage = res.message,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateChatDraft(text: String) {
+        _uiState.update { it.copy(chatDraft = text) }
+    }
+
+    fun sendMessage(sessionId: String) {
+        val text = _uiState.value.chatDraft.trim()
+        if (text.isEmpty()) return
+        _uiState.update { it.copy(chatDraft = "") }
+        sendMessageInternal(sessionId = sessionId, text = text, retryMessageId = null)
+    }
+
+    fun retryMessage(sessionId: String, messageId: String) {
+        val msg = _uiState.value.sessionById(sessionId)
+            ?.messages
+            ?.filterIsInstance<ChatItem.UserMessage>()
+            ?.firstOrNull { it.id == messageId }
+            ?: return
+        sendMessageInternal(sessionId = sessionId, text = msg.text, retryMessageId = messageId)
+    }
+
+    private fun sendMessageInternal(sessionId: String, text: String, retryMessageId: String?) {
+        val conn = _uiState.value.connection
+        val now = currentTimeLabel()
+        val userMsgId = retryMessageId ?: "u_${UUID.randomUUID().toString().take(8)}"
+        val assistantMsgId = "a_${UUID.randomUUID().toString().take(8)}"
+
+        cancelSessionStream(sessionId)
+
+        // Otimista: exibe imediatamente com estado "enviando"
+        _uiState.update { state ->
+            val updatedSessions = state.sessions.map { s ->
+                if (s.id != sessionId) {
+                    s
+                } else {
+                    val newTitle = if (s.title == "Nova conversa") {
+                        text.take(30).let { if (text.length > 30) "$it…" else it }
+                    } else {
+                        s.title
+                    }
+                    val newMessages = if (retryMessageId != null) {
+                        s.messages.map { item ->
+                            if (item.id == retryMessageId && item is ChatItem.UserMessage) {
+                                item.copy(sendState = MessageSendState.SENDING, errorMessage = null)
+                            } else {
+                                item
+                            }
+                        }
+                    } else {
+                        s.messages + ChatItem.UserMessage(
+                            id = userMsgId,
+                            text = text,
+                            timestamp = now,
+                            sendState = MessageSendState.SENDING,
+                        )
+                    }
+                    s.copy(
+                        title = newTitle,
+                        preview = text,
+                        timestampLabel = now,
+                        status = SessionStatus.GENERATING,
+                        messages = newMessages,
+                    )
+                }
+            }
+            state.copy(sessions = updatedSessions)
+        }
+
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            var assistantCreated = false
+            val textBuffer = StringBuilder()
+
+            val call = api.streamMessage(
+                baseUrl = conn.serverUrl,
+                token = conn.accessToken,
+                sessionId = sessionId,
+                content = text,
+            ) { event ->
+                when (event) {
+                    is TermaiApi.StreamEvent.Token -> {
+                        textBuffer.append(event.text)
+                        val snapshot = textBuffer.toString()
+                        if (!assistantCreated) {
+                            assistantCreated = true
+                            updateSession(sessionId) { s ->
+                                val acked = s.messages.map { item ->
+                                    if (item.id == userMsgId && item is ChatItem.UserMessage) {
+                                        item.copy(sendState = MessageSendState.SENT, errorMessage = null)
+                                    } else {
+                                        item
+                                    }
+                                }
+                                s.copy(
+                                    preview = snapshot.take(120),
+                                    messages = acked + ChatItem.AssistantMessage(
+                                        id = assistantMsgId,
+                                        text = snapshot,
+                                        timestamp = currentTimeLabel(),
+                                        isStreaming = true,
+                                    ),
+                                )
+                            }
+                        } else {
+                            updateSession(sessionId) { s ->
+                                s.copy(
+                                    preview = snapshot.take(120),
+                                    messages = s.messages.map { item ->
+                                        if (item.id == assistantMsgId && item is ChatItem.AssistantMessage) {
+                                            item.copy(text = snapshot, isStreaming = true)
+                                        } else {
+                                            item
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    is TermaiApi.StreamEvent.Tool -> {
+                        val toolText = if (event.detail.isNotBlank()) {
+                            "usou ${event.name} · ${event.detail}"
+                        } else {
+                            "usou ${event.name}"
+                        }
+                        val toolItem = ChatItem.ToolExecution(
+                            id = "t_${UUID.randomUUID().toString().take(8)}",
+                            iconType = TermaiApi.iconForTool(event.name),
+                            commandText = toolText,
+                        )
+                        updateSession(sessionId) { s ->
+                            val acked = s.messages.map { item ->
+                                if (item.id == userMsgId && item is ChatItem.UserMessage) {
+                                    item.copy(sendState = MessageSendState.SENT, errorMessage = null)
+                                } else {
+                                    item
+                                }
+                            }
+                            s.copy(messages = acked + toolItem)
+                        }
+                    }
+
+                    is TermaiApi.StreamEvent.Approval -> {
+                        val approval = ChatItem.ApprovalRequest(
+                            id = event.id,
+                            description = event.description,
+                            command = event.command,
+                            status = ApprovalStatus.PENDING,
+                        )
+                        updateSession(sessionId) { s ->
+                            val acked = s.messages.map { item ->
+                                if (item.id == userMsgId && item is ChatItem.UserMessage) {
+                                    item.copy(sendState = MessageSendState.SENT, errorMessage = null)
+                                } else {
+                                    item
+                                }
+                            }
+                            s.copy(
+                                status = SessionStatus.WAITING_APPROVAL,
+                                preview = "Aguardando aprovação",
+                                messages = acked + approval,
+                            )
+                        }
+                    }
+
+                    TermaiApi.StreamEvent.Done -> {
+                        finalizeSessionStream(sessionId, userMsgId, assistantMsgId)
+                    }
+
+                    is TermaiApi.StreamEvent.Error -> {
+                        updateSession(sessionId) { s ->
+                            val hasPendingApproval = s.messages.any {
+                                it is ChatItem.ApprovalRequest && it.status == ApprovalStatus.PENDING
+                            }
+                            val updatedMessages = s.messages.map { item ->
+                                when {
+                                    item.id == userMsgId && item is ChatItem.UserMessage && !assistantCreated -> {
+                                        item.copy(
+                                            sendState = MessageSendState.FAILED,
+                                            errorMessage = event.message,
+                                        )
+                                    }
+                                    item.id == assistantMsgId && item is ChatItem.AssistantMessage -> {
+                                        item.copy(isStreaming = false)
+                                    }
+                                    else -> item
+                                }
+                            }
+                            s.copy(
+                                status = if (hasPendingApproval) SessionStatus.WAITING_APPROVAL else SessionStatus.IDLE,
+                                messages = updatedMessages,
+                            )
+                        }
+                        _uiState.update {
+                            it.copy(
+                                isOffline = true,
+                                offlineBannerMessage = event.message,
+                            )
+                        }
+                    }
+                }
+            }
+            if (call != null) {
+                activeCalls[sessionId] = call
+            }
+            activeCalls.remove(sessionId)
+            streamingJobs.remove(sessionId)
+        }
+        streamingJobs[sessionId] = job
+    }
+
+    private fun finalizeSessionStream(sessionId: String, userMsgId: String, assistantMsgId: String) {
+        var sessionTitle = ""
+        updateSession(sessionId) { s ->
+            sessionTitle = s.title
+            val hasPendingApproval = s.messages.any {
+                it is ChatItem.ApprovalRequest && it.status == ApprovalStatus.PENDING
+            }
+            val cleaned = s.messages.map { item ->
+                when {
+                    item.id == userMsgId && item is ChatItem.UserMessage && item.sendState == MessageSendState.SENDING -> {
+                        item.copy(sendState = MessageSendState.SENT)
+                    }
+                    item.id == assistantMsgId && item is ChatItem.AssistantMessage -> {
+                        item.copy(isStreaming = false)
+                    }
+                    else -> item
+                }
+            }
+            runCatching { cacheDb.saveMessages(sessionId, cleaned) }
+            s.copy(
+                status = if (hasPendingApproval) SessionStatus.WAITING_APPROVAL else SessionStatus.IDLE,
+                timestampLabel = currentTimeLabel(),
+                messages = cleaned,
+            )
+        }
+        val cacheBytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
+        _uiState.update {
+            it.copy(
+                isOffline = false,
+                offlineBannerMessage = null,
+                settings = it.settings.copy(cacheSizeBytes = cacheBytes),
+            )
+        }
+        if (!isAppInForeground && _uiState.value.settings.notificationsEnabled && sessionTitle.isNotBlank()) {
+            TermaiNotifications.showReplyFinished(getApplication(), sessionTitle)
+        }
+    }
+
+    fun stopGeneration(sessionId: String) {
+        val conn = _uiState.value.connection
+        cancelSessionStream(sessionId)
+        updateSession(sessionId) { s ->
+            val hasPendingApproval = s.messages.any {
+                it is ChatItem.ApprovalRequest && it.status == ApprovalStatus.PENDING
+            }
+            s.copy(
+                status = if (hasPendingApproval) SessionStatus.WAITING_APPROVAL else SessionStatus.STOPPED,
+                messages = s.messages.map { item ->
+                    if (item is ChatItem.AssistantMessage && item.isStreaming) {
+                        item.copy(isStreaming = false)
+                    } else {
+                        item
+                    }
+                },
+            )
+        }
+        viewModelScope.launch {
+            api.stopGeneration(conn.serverUrl, conn.accessToken, sessionId)
+        }
+    }
+
+    fun resolveApproval(sessionId: String, approvalId: String, approved: Boolean) {
+        val conn = _uiState.value.connection
+        updateApproval(sessionId, approvalId) {
+            it.copy(status = ApprovalStatus.SUBMITTING, errorMessage = null)
+        }
+        viewModelScope.launch {
+            when (val res = api.sendApproval(conn.serverUrl, conn.accessToken, approvalId, approved)) {
+                is TermaiApi.Result.Success -> {
+                    val newStatus = if (approved) ApprovalStatus.APPROVED else ApprovalStatus.REJECTED
+                    val preview = if (approved) "Ação aprovada" else "Ação recusada"
+                    updateSession(sessionId) { s ->
+                        val updated = s.messages.map { item ->
+                            if (item.id == approvalId && item is ChatItem.ApprovalRequest) {
+                                item.copy(status = newStatus, errorMessage = null)
+                            } else {
+                                item
+                            }
+                        }
+                        runCatching { cacheDb.saveMessages(sessionId, updated) }
+                        val stillPending = updated.any {
+                            it is ChatItem.ApprovalRequest && it.status == ApprovalStatus.PENDING
+                        }
+                        s.copy(
+                            status = if (stillPending) SessionStatus.WAITING_APPROVAL else SessionStatus.IDLE,
+                            preview = preview,
+                            messages = updated,
+                        )
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    updateApproval(sessionId, approvalId) {
+                        it.copy(status = ApprovalStatus.ERROR, errorMessage = res.message)
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadModels() {
+        val conn = _uiState.value.connection
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) return
+        if (_uiState.value.isLoadingModels) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingModels = true, modelsError = null) }
+            when (val res = api.getModels(conn.serverUrl, conn.accessToken)) {
+                is TermaiApi.Result.Success -> {
+                    runCatching { cacheDb.saveModels(res.data) }
+                    val cacheBytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
+                    _uiState.update {
+                        it.copy(
+                            models = res.data,
+                            isLoadingModels = false,
+                            modelsError = null,
+                            isOffline = false,
+                            settings = it.settings.copy(cacheSizeBytes = cacheBytes),
+                        )
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingModels = false,
+                            modelsError = res.message,
+                            isOffline = res.isNetworkError,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectModel(model: AiModel) {
+        val conn = _uiState.value.connection
+        if (model.isPrimary) return
+
+        viewModelScope.launch {
+            when (val res = api.setPrimaryModel(conn.serverUrl, conn.accessToken, model.providerGroup, model.id)) {
+                is TermaiApi.Result.Success -> {
+                    val updated = _uiState.value.models.map { item ->
+                        item.copy(isPrimary = item.id == model.id && item.providerGroup == model.providerGroup)
+                    }
+                    runCatching { cacheDb.saveModels(updated) }
+                    _uiState.update {
+                        it.copy(models = updated, modelsError = null, isOffline = false)
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update { it.copy(modelsError = res.message) }
+                }
+            }
+        }
+    }
+
+    fun toggleDarkTheme(isDark: Boolean) {
+        prefs.isDarkTheme = isDark
+        _uiState.update { it.copy(settings = it.settings.copy(isDarkTheme = isDark)) }
+    }
+
+    fun selectFontSize(option: FontSizeOption) {
+        prefs.fontSize = option
+        _uiState.update { it.copy(settings = it.settings.copy(fontSize = option)) }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        prefs.notificationsEnabled = enabled
+        _uiState.update { it.copy(settings = it.settings.copy(notificationsEnabled = enabled)) }
+    }
+
+    fun testConnectionFromSettings() {
+        val conn = _uiState.value.connection
+        if (_uiState.value.settings.isTestingConnection) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(settings = it.settings.copy(isTestingConnection = true, testStatusMessage = "Testando..."))
+            }
+            when (val res = api.health(conn.serverUrl, conn.accessToken)) {
+                is TermaiApi.Result.Success -> {
+                    prefs.lastLatencyMs = res.data.latencyMs
+                    prefs.bridgeVersion = res.data.termaiVersion
+                    _uiState.update {
+                        it.copy(
+                            connection = it.connection.copy(
+                                isConnected = true,
+                                latencyMs = res.data.latencyMs,
+                                termaiVersion = res.data.termaiVersion,
+                            ),
+                            settings = it.settings.copy(
+                                isTestingConnection = false,
+                                lastTestLatencyMs = res.data.latencyMs,
+                                testStatusMessage = "Conectado · ${res.data.latencyMs} ms",
+                            ),
+                            isOffline = false,
+                            offlineBannerMessage = null,
+                        )
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            connection = it.connection.copy(isConnected = false),
+                            settings = it.settings.copy(
+                                isTestingConnection = false,
+                                testStatusMessage = res.message,
+                            ),
+                            isOffline = res.isNetworkError,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { cacheDb.clearAllCache() }
+            val bytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
+            _uiState.update {
+                it.copy(
+                    sessions = emptyList(),
+                    models = emptyList(),
+                    settings = it.settings.copy(cacheSizeBytes = bytes),
+                )
+            }
+        }
+    }
+
+    /**
+     * PRD seção 5: App em segundo plano não mantém conexão aberta.
+     */
+    fun onAppBackground() {
+        isAppInForeground = false
+        val sessionIds = activeCalls.keys.toList() + streamingJobs.keys.toList()
+        sessionIds.distinct().forEach { cancelSessionStream(it) }
+    }
+
+    /**
+     * PRD seção 5: Ao voltar, reconecta e busca o que perdeu.
+     */
+    fun onAppForeground() {
+        isAppInForeground = true
+        val state = _uiState.value
+        if (state.connection.serverUrl.isNotBlank() && state.connection.accessToken.isNotBlank()) {
+            refreshSessions()
+            val route = state.route
+            if (route is AppRoute.Chat) {
+                fetchMessages(route.sessionId)
+            }
+        }
+    }
+
+    private fun cancelSessionStream(sessionId: String) {
+        activeCalls.remove(sessionId)?.cancel()
+        streamingJobs.remove(sessionId)?.cancel()
+    }
+
+    private fun updateSession(sessionId: String, transform: (ChatSession) -> ChatSession) {
+        _uiState.update { state ->
+            state.copy(
+                sessions = state.sessions.map { if (it.id == sessionId) transform(it) else it }
+            )
+        }
+    }
+
+    private fun updateApproval(
+        sessionId: String,
+        approvalId: String,
+        transform: (ChatItem.ApprovalRequest) -> ChatItem.ApprovalRequest,
+    ) {
+        updateSession(sessionId) { s ->
+            s.copy(
+                messages = s.messages.map { item ->
+                    if (item.id == approvalId && item is ChatItem.ApprovalRequest) transform(item) else item
+                }
+            )
+        }
+    }
+
+    private fun currentTimeLabel(): String {
+        val formatter = SimpleDateFormat("HH:mm", Locale.forLanguageTag("pt-BR"))
+        return formatter.format(Date())
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        activeCalls.values.forEach { it.cancel() }
+        activeCalls.clear()
+        streamingJobs.values.forEach { it.cancel() }
+        streamingJobs.clear()
+        cacheDb.close()
+    }
+}

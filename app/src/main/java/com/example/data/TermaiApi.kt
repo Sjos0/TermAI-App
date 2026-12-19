@@ -1,0 +1,569 @@
+package com.example.data
+
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStreamReader
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Camada única de comunicação HTTP/SSE com a ponte do TermAI (seção 6 do PRD).
+ *
+ * Contratos:
+ * - GET  /health                   -> {ok:true, termai:"versão"}
+ * - GET  /sessions                 -> lista {id, title, updated_at, preview}
+ * - POST /sessions                 -> {id}
+ * - GET  /sessions/{id}/messages   -> lista {role, content, created_at, tool?}
+ * - POST /sessions/{id}/messages   -> SSE eventos: token, tool, approval_request, done, error
+ * - POST /sessions/{id}/stop       -> para geração
+ * - POST /approvals/{id}           -> {approved:true|false}
+ * - GET  /models                   -> {providers:[{name, models:[{id, primary}]}]}
+ * - POST /models/primary           -> {provider, model}
+ *
+ * Segurança: nunca imprime token ou conteúdo de conversa em logs.
+ */
+class TermaiApi(
+    private val client: OkHttpClient = defaultClient(),
+    private val streamClient: OkHttpClient = defaultStreamClient(),
+) {
+    sealed interface Result<out T> {
+        data class Success<T>(val data: T) : Result<T>
+        data class Error(
+            val message: String,
+            val isNetworkError: Boolean = false,
+            val httpCode: Int? = null,
+        ) : Result<Nothing>
+    }
+
+    data class HealthResponse(
+        val ok: Boolean,
+        val termaiVersion: String,
+        val latencyMs: Int,
+    )
+
+    sealed interface StreamEvent {
+        data class Token(val text: String) : StreamEvent
+        data class Tool(val name: String, val detail: String) : StreamEvent
+        data class Approval(val id: String, val description: String, val command: String) : StreamEvent
+        data object Done : StreamEvent
+        data class Error(val message: String) : StreamEvent
+    }
+
+    suspend fun health(baseUrl: String, token: String): Result<HealthResponse> =
+        withContext(Dispatchers.IO) {
+            val url = normalizeBaseUrl(baseUrl) ?: return@withContext Result.Error(
+                "Endereço inválido. Use http:// ou https://.",
+                isNetworkError = false,
+            )
+            val start = System.currentTimeMillis()
+            val request = requestBuilder("$url/health", token).get().build()
+            executeJson(request) { body ->
+                val latency = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
+                val obj = parseObjectOrEmpty(body)
+                val ok = obj.optBoolean("ok", true)
+                val version = obj.optString("termai", "").ifBlank { "TermAI" }
+                if (!ok) {
+                    Result.Error("A ponte respondeu, mas o TermAI não está pronto.")
+                } else {
+                    Result.Success(HealthResponse(ok = true, termaiVersion = version, latencyMs = latency))
+                }
+            }
+        }
+
+    suspend fun getSessions(baseUrl: String, token: String): Result<List<ChatSession>> =
+        withContext(Dispatchers.IO) {
+            val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+            val request = requestBuilder("$url/sessions", token).get().build()
+            executeJson(request) { body ->
+                val array = extractArray(body, "sessions")
+                val list = buildList {
+                    for (i in 0 until array.length()) {
+                        val obj = array.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").trim()
+                        if (id.isEmpty()) continue
+                        val title = obj.optString("title").ifBlank { "Conversa" }
+                        val preview = obj.optString("preview").ifBlank { "" }
+                        val updatedAt = obj.optString("updated_at").ifBlank { "" }
+                        add(
+                            ChatSession(
+                                id = id,
+                                title = title,
+                                preview = preview,
+                                timestampLabel = formatShortTime(updatedAt),
+                                status = SessionStatus.IDLE,
+                            )
+                        )
+                    }
+                }
+                Result.Success(list)
+            }
+        }
+
+    suspend fun createSession(baseUrl: String, token: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+            val emptyBody = "{}".toRequestBody(JSON_MEDIA_TYPE)
+            val request = requestBuilder("$url/sessions", token).post(emptyBody).build()
+            executeJson(request) { body ->
+                val obj = parseObjectOrEmpty(body)
+                val id = obj.optString("id").trim()
+                if (id.isEmpty()) {
+                    Result.Error("A ponte não retornou o identificador da nova sessão.")
+                } else {
+                    Result.Success(id)
+                }
+            }
+        }
+
+    suspend fun getMessages(
+        baseUrl: String,
+        token: String,
+        sessionId: String,
+    ): Result<List<ChatItem>> = withContext(Dispatchers.IO) {
+        val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+        val request = requestBuilder("$url/sessions/$sessionId/messages", token).get().build()
+        executeJson(request) { body ->
+            val array = extractArray(body, "messages")
+            val items = buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val role = obj.optString("role").lowercase()
+                    val content = obj.optString("content")
+                    val createdAt = formatShortTime(obj.optString("created_at"))
+                    val tool = obj.optString("tool").takeIf { it.isNotBlank() }
+                    val itemId = obj.optString("id").ifBlank { "${sessionId}_$i" }
+
+                    when {
+                        role == "approval" || role == "approval_request" -> {
+                            val approvalId = obj.optString("approval_id").ifBlank { itemId }
+                            val command = obj.optString("command").ifBlank { content }
+                            val status = when (obj.optString("status").lowercase()) {
+                                "approved" -> ApprovalStatus.APPROVED
+                                "rejected" -> ApprovalStatus.REJECTED
+                                else -> ApprovalStatus.PENDING
+                            }
+                            add(
+                                ChatItem.ApprovalRequest(
+                                    id = approvalId,
+                                    description = content.ifBlank { "Aprovação solicitada pelo agente." },
+                                    command = command,
+                                    status = status,
+                                )
+                            )
+                        }
+                        tool != null && role != "user" -> {
+                            add(
+                                ChatItem.ToolExecution(
+                                    id = "${itemId}_tool",
+                                    iconType = iconForTool(tool),
+                                    commandText = if (content.isNotBlank()) "usou $tool · $content" else "usou $tool",
+                                )
+                            )
+                            if (content.isNotBlank() && role == "assistant") {
+                                add(
+                                    ChatItem.AssistantMessage(
+                                        id = itemId,
+                                        text = content,
+                                        timestamp = createdAt,
+                                    )
+                                )
+                            }
+                        }
+                        role == "user" -> {
+                            add(
+                                ChatItem.UserMessage(
+                                    id = itemId,
+                                    text = content,
+                                    timestamp = createdAt,
+                                    sendState = MessageSendState.SENT,
+                                )
+                            )
+                        }
+                        role == "tool" -> {
+                            add(
+                                ChatItem.ToolExecution(
+                                    id = itemId,
+                                    iconType = iconForTool(content),
+                                    commandText = content,
+                                )
+                            )
+                        }
+                        else -> {
+                            add(
+                                ChatItem.AssistantMessage(
+                                    id = itemId,
+                                    text = content,
+                                    timestamp = createdAt,
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            Result.Success(items)
+        }
+    }
+
+    /**
+     * Envia mensagem e consome stream SSE em tempo real.
+     * Retorna referência Call para cancelamento limpo em "Parar" ou ao ir para segundo plano.
+     */
+    fun streamMessage(
+        baseUrl: String,
+        token: String,
+        sessionId: String,
+        content: String,
+        onEvent: (StreamEvent) -> Unit,
+    ): Call? {
+        val url = normalizeBaseUrl(baseUrl)
+        if (url == null) {
+            onEvent(StreamEvent.Error("Endereço inválido. Use http:// ou https://."))
+            return null
+        }
+
+        val payload = JSONObject().put("content", content).toString()
+        val request = requestBuilder("$url/sessions/$sessionId/messages", token)
+            .header("Accept", "text/event-stream, application/json")
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val call = streamClient.newCall(request)
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    val code = response.code
+                    onEvent(StreamEvent.Error(mapHttpError(code, response.message)))
+                    return call
+                }
+
+                val body = response.body
+                if (body == null) {
+                    onEvent(StreamEvent.Done)
+                    return call
+                }
+
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                if (!contentType.contains("event-stream")) {
+                    // Fallback limpo caso a ponte responda JSON simples em vez de SSE
+                    val text = body.string()
+                    handleNonSseResponse(text, onEvent)
+                    return call
+                }
+
+                BufferedReader(InputStreamReader(body.byteStream(), StandardCharsets.UTF_8)).use { reader ->
+                    var currentEvent = ""
+                    val dataBuilder = StringBuilder()
+
+                    fun flushEvent() {
+                        if (dataBuilder.isEmpty() && currentEvent.isEmpty()) return
+                        val data = dataBuilder.toString().trim()
+                        parseSseEvent(currentEvent, data, onEvent)
+                        currentEvent = ""
+                        dataBuilder.clear()
+                    }
+
+                    while (!call.isCanceled()) {
+                        val line = reader.readLine() ?: break
+                        when {
+                            line.isEmpty() -> flushEvent()
+                            line.startsWith(":") -> Unit // comentário/keep-alive SSE
+                            line.startsWith("event:") -> {
+                                currentEvent = line.removePrefix("event:").trim()
+                            }
+                            line.startsWith("data:") -> {
+                                if (dataBuilder.isNotEmpty()) dataBuilder.append('\n')
+                                dataBuilder.append(line.removePrefix("data:").trimStart())
+                            }
+                        }
+                    }
+                    flushEvent()
+                }
+                if (!call.isCanceled()) {
+                    onEvent(StreamEvent.Done)
+                }
+            }
+        } catch (e: IOException) {
+            if (!call.isCanceled()) {
+                onEvent(StreamEvent.Error(mapNetworkError(e)))
+            }
+        }
+        return call
+    }
+
+    suspend fun stopGeneration(baseUrl: String, token: String, sessionId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+            val request = requestBuilder("$url/sessions/$sessionId/stop", token)
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            executeJson(request) { Result.Success(Unit) }
+        }
+
+    suspend fun sendApproval(
+        baseUrl: String,
+        token: String,
+        approvalId: String,
+        approved: Boolean,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+        val payload = JSONObject().put("approved", approved).toString()
+        val request = requestBuilder("$url/approvals/$approvalId", token)
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeJson(request) { Result.Success(Unit) }
+    }
+
+    suspend fun getModels(baseUrl: String, token: String): Result<List<AiModel>> =
+        withContext(Dispatchers.IO) {
+            val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+            val request = requestBuilder("$url/models", token).get().build()
+            executeJson(request) { body ->
+                val obj = parseObjectOrEmpty(body)
+                val providers = obj.optJSONArray("providers") ?: JSONArray()
+                val list = buildList {
+                    for (i in 0 until providers.length()) {
+                        val pObj = providers.optJSONObject(i) ?: continue
+                        val providerName = pObj.optString("name").ifBlank { "Provedor" }
+                        val modelsArray = pObj.optJSONArray("models") ?: JSONArray()
+                        for (j in 0 until modelsArray.length()) {
+                            val mObj = modelsArray.optJSONObject(j) ?: continue
+                            val id = mObj.optString("id").trim()
+                            if (id.isEmpty()) continue
+                            val isPrimary = mObj.optBoolean("primary", false)
+                            val desc = mObj.optString("description").ifBlank { providerName }
+                            add(
+                                AiModel(
+                                    id = id,
+                                    providerGroup = providerName,
+                                    name = id,
+                                    description = desc,
+                                    isPrimary = isPrimary,
+                                )
+                            )
+                        }
+                    }
+                }
+                Result.Success(list)
+            }
+        }
+
+    suspend fun setPrimaryModel(
+        baseUrl: String,
+        token: String,
+        provider: String,
+        modelId: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+        val payload = JSONObject()
+            .put("provider", provider)
+            .put("model", modelId)
+            .toString()
+        val request = requestBuilder("$url/models/primary", token)
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeJson(request) { Result.Success(Unit) }
+    }
+
+    private fun handleNonSseResponse(text: String, onEvent: (StreamEvent) -> Unit) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            onEvent(StreamEvent.Done)
+            return
+        }
+        val obj = runCatching { JSONObject(trimmed) }.getOrNull()
+        if (obj != null) {
+            val tool = obj.optString("tool").takeIf { it.isNotBlank() }
+            if (tool != null) {
+                onEvent(StreamEvent.Tool(tool, obj.optString("tool_detail")))
+            }
+            val content = obj.optString("content").ifBlank { obj.optString("message") }
+            if (content.isNotBlank()) {
+                onEvent(StreamEvent.Token(content))
+            }
+            val error = obj.optString("error")
+            if (error.isNotBlank()) {
+                onEvent(StreamEvent.Error(error))
+                return
+            }
+        } else {
+            onEvent(StreamEvent.Token(trimmed))
+        }
+        onEvent(StreamEvent.Done)
+    }
+
+    private fun parseSseEvent(eventType: String, rawData: String, onEvent: (StreamEvent) -> Unit) {
+        val type = eventType.lowercase()
+        val json = runCatching { JSONObject(rawData) }.getOrNull()
+
+        when (type) {
+            "token" -> {
+                val text = when {
+                    json != null -> json.optString("text")
+                        .ifEmpty { json.optString("token") }
+                        .ifEmpty { json.optString("content") }
+                    else -> rawData
+                }
+                if (text.isNotEmpty()) onEvent(StreamEvent.Token(text))
+            }
+            "tool" -> {
+                val name = json?.optString("name")
+                    ?.ifBlank { json.optString("tool") }
+                    ?: rawData
+                val detail = json?.optString("detail")
+                    ?.ifBlank { json.optString("command") }
+                    ?.ifBlank { json.optString("output") }
+                    ?: ""
+                if (name.isNotBlank()) onEvent(StreamEvent.Tool(name, detail))
+            }
+            "approval_request" -> {
+                val id = json?.optString("id").orEmpty().ifBlank { "appr_${System.currentTimeMillis()}" }
+                val description = json?.optString("description")
+                    ?.ifBlank { json.optString("message") }
+                    ?.ifBlank { json.optString("title") }
+                    ?: rawData
+                val command = json?.optString("command")
+                    ?.ifBlank { json.optString("action") }
+                    ?: description
+                onEvent(StreamEvent.Approval(id = id, description = description, command = command))
+            }
+            "done" -> onEvent(StreamEvent.Done)
+            "error" -> {
+                val msg = json?.optString("message")
+                    ?.ifBlank { json.optString("error") }
+                    ?: rawData.ifBlank { "Erro durante a resposta do TermAI." }
+                onEvent(StreamEvent.Error(msg))
+            }
+            else -> {
+                if (rawData == "[DONE]") {
+                    onEvent(StreamEvent.Done)
+                } else if (rawData.isNotEmpty()) {
+                    val tokenText = json?.optString("token")?.ifEmpty { json.optString("text") }
+                    if (!tokenText.isNullOrEmpty()) {
+                        onEvent(StreamEvent.Token(tokenText))
+                    }
+                }
+            }
+        }
+    }
+
+    private inline fun <T> executeJson(
+        request: Request,
+        parser: (String) -> Result<T>,
+    ): Result<T> {
+        return try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return Result.Error(
+                        message = mapHttpError(response.code, response.message),
+                        isNetworkError = false,
+                        httpCode = response.code,
+                    )
+                }
+                parser(body)
+            }
+        } catch (e: IOException) {
+            Result.Error(message = mapNetworkError(e), isNetworkError = true)
+        } catch (_: Exception) {
+            Result.Error(message = "Resposta inesperada da ponte do TermAI.")
+        }
+    }
+
+    private fun requestBuilder(fullUrl: String, token: String): Request.Builder {
+        val builder = Request.Builder().url(fullUrl)
+        if (token.isNotBlank()) {
+            builder.header("Authorization", "Bearer ${token.trim()}")
+        }
+        return builder
+    }
+
+    private fun invalidUrlError(): Result.Error =
+        Result.Error("Endereço da ponte inválido. Use http:// ou https://.")
+
+    private fun mapHttpError(code: Int, reason: String?): String = when (code) {
+        401, 403 -> "Token inválido ou recusado pela ponte (HTTP $code)."
+        404 -> "Rota não encontrada na ponte (HTTP 404). Verifique a URL."
+        429 -> "Muitas requisições em sequência (HTTP 429). Aguarde alguns segundos."
+        in 500..599 -> "Erro interno na ponte do TermAI (HTTP $code)."
+        else -> "Falha na ponte (HTTP $code${reason?.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()})."
+    }
+
+    private fun mapNetworkError(error: IOException): String = when (error) {
+        is UnknownHostException -> "Servidor não encontrado. Verifique o endereço e a internet."
+        is ConnectException -> "Não foi possível conectar à ponte. Confirme se ela está ligada."
+        is SocketTimeoutException -> "Tempo esgotado ao falar com a ponte. Tente novamente."
+        is SSLException -> "Erro de certificado HTTPS. Confira a URL ou use HTTP na rede local."
+        else -> "Sem conexão com a ponte. Verifique sua rede."
+    }
+
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun normalizeBaseUrl(raw: String): String? {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return null
+            if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) return null
+            return trimmed
+        }
+
+        fun iconForTool(toolName: String): ToolIconType {
+            val n = toolName.lowercase()
+            return when {
+                "read" in n || "grep" in n || "search" in n || "find" in n -> ToolIconType.SEARCH
+                "build" in n || "compile" in n -> ToolIconType.BUILD
+                "sql" in n || "db" in n || "psql" in n -> ToolIconType.DATABASE
+                "s3" in n || "storage" in n || "backup" in n -> ToolIconType.STORAGE
+                else -> ToolIconType.TERMINAL
+            }
+        }
+
+        fun formatShortTime(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            // Extrai HH:mm de strings ISO-8601 (ex: 2026-12-19T14:32:05Z)
+            val tIndex = trimmed.indexOf('T')
+            if (tIndex >= 0 && trimmed.length >= tIndex + 6) {
+                return trimmed.substring(tIndex + 1, tIndex + 6)
+            }
+            return trimmed.take(12)
+        }
+
+        private fun parseObjectOrEmpty(body: String): JSONObject =
+            runCatching { JSONObject(body.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+
+        private fun extractArray(body: String, wrapperKey: String): JSONArray {
+            val trimmed = body.trim()
+            if (trimmed.isEmpty()) return JSONArray()
+            if (trimmed.startsWith("[")) {
+                return runCatching { JSONArray(trimmed) }.getOrDefault(JSONArray())
+            }
+            val obj = parseObjectOrEmpty(trimmed)
+            return obj.optJSONArray(wrapperKey) ?: JSONArray()
+        }
+
+        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
+
+        private fun defaultStreamClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS) // SSE streaming sem timeout de leitura
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+}

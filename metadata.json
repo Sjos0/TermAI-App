@@ -1,0 +1,6 @@
+{
+  "name": "TermAI Remoto",
+  "description": "Controle remoto para agente de IA no terminal com sessões de chat, aprovação de ações privilegiadas e troca de modelos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

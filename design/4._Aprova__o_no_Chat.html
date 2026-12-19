@@ -1,0 +1,258 @@
+<!DOCTYPE html><html lang="pt-BR" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aprovação no Chat — TermAI Remoto</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="94e7d5dd5de1c70b===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#2563EB',
+        'on-accent': '#FFFFFF',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'light-primary': '#004AC6',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#2563EB',
+        'light-on-primary-container': '#EEEFFF',
+        'light-secondary': '#495C95',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#ACBFFF',
+        'light-on-secondary-container': '#394C84',
+        'light-tertiary': '#943700',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#BC4800',
+        'light-on-tertiary-container': '#FFEDE6',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FAF8FF',
+        'light-on-background': '#191B23',
+        'light-surface': '#FAF8FF',
+        'light-surface-dim': '#D9D9E5',
+        'light-surface-bright': '#FAF8FF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F3F3FE',
+        'light-surface-container': '#EDEDF9',
+        'light-surface-container-high': '#E7E7F3',
+        'light-surface-container-highest': '#E1E2ED',
+        'light-on-surface': '#191B23',
+        'light-surface-variant': '#DFE1F4',
+        'light-on-surface-variant': '#434655',
+        'light-outline': '#737686',
+        'light-outline-variant': '#C3C6D7',
+        'dark-primary': '#B4C5FF',
+        'dark-on-primary': '#002A78',
+        'dark-primary-container': '#2563EB',
+        'dark-on-primary-container': '#EEEFFF',
+        'dark-secondary': '#B4C5FF',
+        'dark-on-secondary': '#182D63',
+        'dark-secondary-container': '#33467E',
+        'dark-on-secondary-container': '#A4B6F5',
+        'dark-tertiary': '#FFB596',
+        'dark-on-tertiary': '#581E00',
+        'dark-tertiary-container': '#BC4800',
+        'dark-on-tertiary-container': '#FFEDE6',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#11131B',
+        'dark-on-background': '#E1E2ED',
+        'dark-surface': '#11131B',
+        'dark-surface-dim': '#11131B',
+        'dark-surface-bright': '#373942',
+        'dark-surface-container-lowest': '#0C0E16',
+        'dark-surface-container-low': '#191B23',
+        'dark-surface-container': '#1D1F27',
+        'dark-surface-container-high': '#282A32',
+        'dark-surface-container-highest': '#32343D',
+        'dark-on-surface': '#E1E2ED',
+        'dark-surface-variant': '#434655',
+        'dark-on-surface-variant': '#C3C6D7',
+        'dark-outline': '#8D90A0',
+        'dark-outline-variant': '#434655',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '30px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-sm': ['20px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-dark-surface text-dark-on-surface font-body antialiased">
+  <div class="min-h-screen w-full max-w-md mx-auto bg-dark-surface flex flex-col">
+
+    <!-- Cabeçalho Contextual do Chat -->
+    <header class="sticky top-0 z-10 px-page-margin py-gutter-md bg-dark-surface border-b border-dark-outline-variant flex items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-md min-w-0">
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Voltar para conversas" class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-dark-surface-container-high text-dark-on-surface hover:bg-dark-surface-container-highest transition-colors duration-state-change ease-state-change shrink-0">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
+        </button>
+        <div class="flex flex-col min-w-0">
+          <h1 class="font-title text-title-md text-dark-on-surface truncate" data-design-text-token="title-md">Migração de Banco</h1>
+          <span class="font-label text-label-sm text-dark-on-surface-variant truncate" data-design-text-token="label-sm">Claude 3.5 Sonnet · Online</span>
+        </div>
+      </div>
+      <span class="px-gutter-sm py-gutter-xs rounded-full bg-dark-surface-container-high font-label text-label-sm text-dark-tertiary shrink-0" data-design-text-token="label-sm">Aguardando</span>
+    </header>
+
+    <!-- Área de Mensagens com Card de Aprovação -->
+    <main class="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-md">
+
+      <!-- Mensagem do Usuário -->
+      <div class="flex justify-end">
+        <div class="max-w-[82%] px-gutter-lg py-gutter-md rounded-lg rounded-br-sm bg-accent text-on-accent flex flex-col gap-gutter-xs">
+          <p class="font-body text-body-md text-pretty" data-design-text-token="body-md">
+            Aplique a migração 014 e reinicie o worker para carregar o novo esquema.
+          </p>
+          <span class="font-label text-label-sm text-on-accent self-end tabular-nums" data-design-text-token="label-sm">13:17</span>
+        </div>
+      </div>
+
+      <!-- Linha Compacta de Ferramenta -->
+      <div class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-md bg-dark-surface-container-low border border-dark-outline-variant self-start max-w-full">
+        <span class="material-symbols-outlined text-[16px] text-dark-primary shrink-0" aria-hidden="true">database</span>
+        <span class="font-mono text-mono-sm text-dark-on-surface-variant truncate" data-design-text-token="mono-sm">psql: migração 014_add_indexes aplicada</span>
+      </div>
+
+      <!-- Mensagem do Assistente -->
+      <div class="flex justify-start">
+        <div class="max-w-[86%] px-gutter-lg py-gutter-md rounded-lg rounded-bl-sm bg-dark-surface-container-high text-dark-on-surface flex flex-col gap-gutter-xs">
+          <p class="font-body text-body-md text-pretty" data-design-text-token="body-md">
+            A migração foi concluída. Preciso da sua confirmação para limpar o cache antigo e reiniciar o serviço em produção.
+          </p>
+          <span class="font-label text-label-sm text-dark-on-surface-variant tabular-nums" data-design-text-token="label-sm">13:18</span>
+        </div>
+      </div>
+
+      <!-- Card de Aprovação dentro do Chat -->
+      <article id="approval-card" data-component-id="card-action" data-component-type="card" data-component-variant="action" class="w-full p-gutter-lg rounded-lg bg-dark-surface-container border border-dark-outline-variant flex flex-col gap-gutter-md">
+        <header class="flex items-center gap-gutter-md">
+          <span class="w-10 h-10 rounded-md bg-dark-surface-container-high flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[20px] text-dark-tertiary" aria-hidden="true">shield</span>
+          </span>
+          <div class="flex flex-col">
+            <h2 class="font-title text-title-md text-dark-on-surface" data-design-text-token="title-md">Aprovação necessária</h2>
+            <span class="font-label text-label-sm text-dark-on-surface-variant" data-design-text-token="label-sm">Ação privilegiada no servidor</span>
+          </div>
+        </header>
+
+        <div class="flex flex-col gap-gutter-sm">
+          <p class="font-body text-body-md text-dark-on-surface text-pretty" data-design-text-token="body-md">
+            Limpar arquivos temporários de cache e reiniciar o serviço termai-worker na instância de produção.
+          </p>
+          <div class="px-gutter-md py-gutter-sm rounded-md bg-dark-surface-container-lowest border border-dark-outline-variant">
+            <code class="font-mono text-mono-sm text-dark-on-surface-variant break-all" data-design-text-token="mono-sm">rm -rf /var/cache/termai/* &amp;&amp; systemctl restart termai-worker</code>
+          </div>
+        </div>
+
+        <footer id="approval-actions" class="grid grid-cols-2 gap-gutter-sm">
+          <button id="reject-btn" data-component-id="button-destructive" data-component-type="button" data-component-variant="destructive" type="button" class="min-h-11 px-gutter-lg py-gutter-sm rounded-md bg-dark-error-container text-dark-on-error-container hover:opacity-90 transition-opacity duration-state-change ease-state-change inline-flex items-center justify-center gap-gutter-xs">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Rejeitar</span>
+          </button>
+          <button id="approve-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="min-h-11 px-gutter-lg py-gutter-sm rounded-md bg-accent text-on-accent hover:opacity-90 transition-opacity duration-state-change ease-state-change inline-flex items-center justify-center gap-gutter-xs">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">check</span>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Aprovar</span>
+          </button>
+        </footer>
+      </article>
+
+    </main>
+
+    <!-- Barra Inferior de Entrada -->
+    <footer class="sticky bottom-0 z-10 px-page-margin py-gutter-md bg-dark-surface border-t border-dark-outline-variant">
+      <form class="flex items-center gap-gutter-sm" onsubmit="return false;">
+        <input type="text" placeholder="Enviar comando ou mensagem..." aria-label="Mensagem para o agente" class="flex-1 min-h-11 px-gutter-md py-gutter-sm rounded-md bg-dark-surface-container-low border border-dark-outline-variant text-dark-on-surface placeholder:text-dark-outline font-body text-body-md focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+        <button data-component-id="button-icon-primary" data-component-type="button" data-component-variant="icon" type="submit" aria-label="Enviar mensagem" class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-accent text-on-accent hover:opacity-90 transition-opacity duration-state-change ease-state-change shrink-0">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_upward</span>
+        </button>
+      </form>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      var approveBtn = document.getElementById('approve-btn');
+      var rejectBtn = document.getElementById('reject-btn');
+      var actions = document.getElementById('approval-actions');
+
+      if (approveBtn && actions) {
+        approveBtn.addEventListener('click', function () {
+          actions.innerHTML = '<div class="col-span-2 py-gutter-sm px-gutter-md rounded-md bg-success text-on-success text-center font-label text-label-lg">Ação aprovada e enviada ao servidor</div>';
+        });
+      }
+      if (rejectBtn && actions) {
+        rejectBtn.addEventListener('click', function () {
+          actions.innerHTML = '<div class="col-span-2 py-gutter-sm px-gutter-md rounded-md bg-dark-error-container text-dark-on-error-container text-center font-label text-label-lg">Ação rejeitada pelo usuário</div>';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
