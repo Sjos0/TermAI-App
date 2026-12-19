@@ -15,6 +15,7 @@ import com.example.data.MainTab
 import com.example.data.MessageSendState
 import com.example.data.PreferencesStore
 import com.example.data.SessionStatus
+import com.example.data.SecureTokenStore
 import com.example.data.SettingsState
 import com.example.data.TermAiUiState
 import com.example.data.TermaiApi
@@ -34,8 +35,12 @@ import okhttp3.Call
 
 class TermAiViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = PreferencesStore(application)
+    private val secureTokens = SecureTokenStore(application)
     private val cacheDb = LocalCacheDb(application)
-    private val api = TermaiApi()
+    private val api = TermaiApi(
+        initialRelayInviteUri = secureTokens.readRelayInvite().ifBlank { null },
+        onRelayInviteUpdated = { secureTokens.saveRelayInvite(it) },
+    )
 
     private val streamingJobs = mutableMapOf<String, Job>()
     private val activeCalls = mutableMapOf<String, Call>()
@@ -45,8 +50,9 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
     val uiState: StateFlow<TermAiUiState>
 
     init {
-        val savedUrl = prefs.serverUrl
-        val savedToken = prefs.accessToken
+        val savedRelayInvite = secureTokens.readRelayInvite()
+        val savedUrl = if (savedRelayInvite.isNotBlank()) "relay://saved" else prefs.serverUrl
+        val savedToken = if (savedRelayInvite.isNotBlank()) secureTokens.readToken() else prefs.accessToken
         val hasSavedConnection = prefs.hasConnectedOnce && savedUrl.isNotBlank() && savedToken.isNotBlank()
         val cachedSessions = runCatching { cacheDb.loadSessions() }.getOrDefault(emptyList())
         val cachedModels = runCatching { cacheDb.loadModels() }.getOrDefault(emptyList())
@@ -108,12 +114,14 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
         val url = current.serverUrl.trim().trimEnd('/')
         val token = current.accessToken.trim()
 
-        if (TermaiApi.normalizeBaseUrl(url) == null) {
+        val isRelayInvite = url.startsWith("termai://pair?")
+        val isDirectPairingCode = !isRelayInvite && TermaiApi.isPairingCode(token)
+        if (!isRelayInvite && TermaiApi.normalizeBaseUrl(url) == null) {
             _uiState.update {
                 it.copy(
                     connection = it.connection.copy(
                         isConnected = false,
-                        errorMessage = "Endereço inválido. Use http:// ou https://.",
+                        errorMessage = "Endereço inválido. Use http://, https:// ou um convite QR do TermAI.",
                     )
                 )
             }
@@ -142,10 +150,38 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 )
             }
-            when (val res = api.health(url, token)) {
+            var effectiveUrl = url
+            var effectiveToken = token
+            if (isRelayInvite) {
+                when (val pairing = api.pairViaRelay(url, token)) {
+                    is TermaiApi.Result.Error -> {
+                        _uiState.update {
+                            it.copy(connection = it.connection.copy(isTesting = false, isConnected = false, errorMessage = pairing.message))
+                        }
+                        return@launch
+                    }
+                    is TermaiApi.Result.Success -> {
+                        effectiveUrl = "relay://saved"
+                        effectiveToken = pairing.data.accessToken
+                        secureTokens.saveRelayInvite(pairing.data.updatedInviteUri)
+                    }
+                }
+            } else if (isDirectPairingCode) {
+                when (val pairing = api.pairDirect(url, token)) {
+                    is TermaiApi.Result.Error -> {
+                        _uiState.update {
+                            it.copy(connection = it.connection.copy(isTesting = false, isConnected = false, errorMessage = pairing.message))
+                        }
+                        return@launch
+                    }
+                    is TermaiApi.Result.Success -> effectiveToken = pairing.data
+                }
+            }
+            when (val res = api.health(effectiveUrl, effectiveToken)) {
                 is TermaiApi.Result.Success -> {
-                    prefs.serverUrl = url
-                    prefs.accessToken = token
+                    prefs.serverUrl = effectiveUrl
+                    prefs.accessToken = effectiveToken
+                    if (!isRelayInvite) secureTokens.clearRelayInvite()
                     prefs.hasConnectedOnce = true
                     prefs.bridgeVersion = res.data.termaiVersion
                     prefs.lastLatencyMs = res.data.latencyMs
@@ -153,6 +189,8 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
                     _uiState.update {
                         it.copy(
                             connection = it.connection.copy(
+                                serverUrl = effectiveUrl,
+                                accessToken = effectiveToken,
                                 isTesting = false,
                                 isConnected = true,
                                 latencyMs = res.data.latencyMs,

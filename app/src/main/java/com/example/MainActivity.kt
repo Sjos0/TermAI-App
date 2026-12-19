@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.viewModels
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
@@ -32,7 +33,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppRoute
 import com.example.data.MainTab
 import com.example.data.TermAiUiState
@@ -46,11 +46,14 @@ import com.example.ui.theme.TermAiTheme
 import com.example.viewmodel.TermAiViewModel
 
 class MainActivity : ComponentActivity() {
+    private val appViewModel: TermAiViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        intent.data?.takeIf { it.scheme == "termai" && it.host == "pair" }?.let { appViewModel.updateServerUrl(it.toString()) }
         setContent {
-            val viewModel: TermAiViewModel = viewModel()
+            val viewModel = appViewModel
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -91,6 +94,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.takeIf { it.scheme == "termai" && it.host == "pair" }?.let { appViewModel.updateServerUrl(it.toString()) }
     }
 }
 

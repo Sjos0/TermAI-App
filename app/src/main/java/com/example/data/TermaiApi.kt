@@ -8,14 +8,19 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runBlocking
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Callback
+import okio.Buffer
+import okio.Timeout
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -38,7 +43,10 @@ import org.json.JSONObject
 class TermaiApi(
     private val client: OkHttpClient = defaultClient(),
     private val streamClient: OkHttpClient = defaultStreamClient(),
+    initialRelayInviteUri: String? = null,
+    private val onRelayInviteUpdated: (String) -> Unit = {},
 ) {
+    init { initialRelayInviteUri?.let { runCatching { rememberRelayInvite(it) } } }
     sealed interface Result<out T> {
         data class Success<T>(val data: T) : Result<T>
         data class Error(
@@ -47,6 +55,8 @@ class TermaiApi(
             val httpCode: Int? = null,
         ) : Result<Nothing>
     }
+
+    data class RelayPairingResult(val accessToken: String, val updatedInviteUri: String)
 
     data class HealthResponse(
         val ok: Boolean,
@@ -240,6 +250,22 @@ class TermaiApi(
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
+        val relayInviteUri = request.header(RELAY_INVITE_HEADER)
+        if (!relayInviteUri.isNullOrBlank()) {
+            val transport = RelayTransport(
+                RelayInvite.parse(relayInviteUri),
+                onInviteUpdated = { updated ->
+                    rememberRelayInvite(updated.toUri())
+                    onRelayInviteUpdated(updated.toUri())
+                },
+            )
+            val handle = transport.streamMessage(sessionId, content, token) { event ->
+                onEvent(event)
+                if (event is StreamEvent.Done || event is StreamEvent.Error) transport.close()
+            }
+            return RelayCall(request) { handle.cancel(); transport.close() }
+        }
+
         val call = streamClient.newCall(request)
         try {
             call.execute().use { response ->
@@ -377,6 +403,103 @@ class TermaiApi(
         executeJson(request) { Result.Success(Unit) }
     }
 
+    /** Exchanges the six-digit local Gateway pairing code through the encrypted relay. */
+    suspend fun pairViaRelay(inviteUri: String, pairingCode: String): Result<RelayPairingResult> =
+        withContext(Dispatchers.IO) {
+            val invite = runCatching { RelayInvite.parse(inviteUri) }.getOrElse {
+                return@withContext Result.Error("Convite de pareamento inválido ou expirado.")
+            }
+            val transport = RelayTransport(invite)
+            try {
+                val result = transport.pair(pairingCode)
+                if (!result.optBoolean("ok", false)) {
+                    return@withContext Result.Error("O Gateway recusou o código de pareamento.")
+                }
+                val body = runCatching { JSONObject(result.optString("body", "{}")) }.getOrNull()
+                    ?: return@withContext Result.Error("Resposta de pareamento inválida.")
+                val accessToken = body.optString("accessToken").trim()
+                if (accessToken.isEmpty()) return@withContext Result.Error("O Gateway não retornou o token do dispositivo.")
+                val updatedInviteUri = transport.updatedInvite.toUri()
+                rememberRelayInvite(updatedInviteUri)
+                onRelayInviteUpdated(updatedInviteUri)
+                Result.Success(RelayPairingResult(accessToken, updatedInviteUri))
+            } catch (error: Exception) {
+                Result.Error(error.message ?: "Não foi possível parear pelo relay.", isNetworkError = true)
+            } finally {
+                transport.close()
+            }
+        }
+
+    /** Exchanges a one-time six-digit Gateway code directly over the HTTPS bridge. */
+    suspend fun pairDirect(baseUrl: String, pairingCode: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+            if (!isPairingCode(pairingCode)) {
+                return@withContext Result.Error("Código de pareamento inválido. Informe os seis dígitos exibidos pelo Gateway.")
+            }
+            val payload = JSONObject().put("code", pairingCode).toString()
+            val request = requestBuilder("$url/api/v1/pair", "")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            executeJson(request) { body ->
+                val accessToken = runCatching { JSONObject(body).optString("accessToken").trim() }
+                    .getOrDefault("")
+                if (accessToken.isEmpty()) {
+                    Result.Error("O Gateway não retornou o token do dispositivo.")
+                } else {
+                    Result.Success(accessToken)
+                }
+            }
+        }
+
+    /** Executes a Gateway JSON resource over the authenticated encrypted relay session. */
+    suspend fun requestViaRelay(
+        inviteUri: String,
+        method: String,
+        path: String,
+        token: String,
+        body: JSONObject = JSONObject(),
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val invite = runCatching { RelayInvite.parse(inviteUri) }.getOrElse {
+            return@withContext Result.Error("Convite de relay inválido ou expirado.")
+        }
+        val transport = RelayTransport(invite)
+        try {
+            val response = transport.request(method, path, body, token)
+            val status = response.optInt("status", 502)
+            if (status !in 200..299) {
+                Result.Error(mapHttpError(status, ""), httpCode = status)
+            } else {
+                Result.Success(response.optString("body", "{}"))
+            }
+        } catch (error: Exception) {
+            Result.Error(error.message ?: "Falha na comunicação pelo relay.", isNetworkError = true)
+        } finally {
+            transport.close()
+        }
+    }
+
+    /** Streaming relay adapter; the handle cancels the Gateway request and closes its socket. */
+    fun streamViaRelay(
+        inviteUri: String,
+        token: String,
+        sessionId: String,
+        content: String,
+        onEvent: (StreamEvent) -> Unit,
+        onInviteUpdated: (RelayInvite) -> Unit = {},
+    ): RelayStreamHandle? {
+        val invite = runCatching { RelayInvite.parse(inviteUri) }.getOrNull() ?: run {
+            onEvent(StreamEvent.Error("Convite de relay inválido ou expirado."))
+            return null
+        }
+        val transport = RelayTransport(invite, onInviteUpdated = onInviteUpdated)
+        val handle = transport.streamMessage(sessionId, content, token) { event ->
+            onEvent(event)
+            if (event is StreamEvent.Done || event is StreamEvent.Error) transport.close()
+        }
+        return RelayStreamHandle { handle.cancel(); transport.close() }
+    }
+
     private fun handleNonSseResponse(text: String, onEvent: (StreamEvent) -> Unit) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
@@ -463,6 +586,49 @@ class TermaiApi(
         request: Request,
         parser: (String) -> Result<T>,
     ): Result<T> {
+        val relayInviteUri = request.header(RELAY_INVITE_HEADER)
+        if (!relayInviteUri.isNullOrBlank()) {
+            val transport = try {
+                RelayTransport(
+                    RelayInvite.parse(relayInviteUri),
+                    onInviteUpdated = { updated ->
+                        rememberRelayInvite(updated.toUri())
+                        onRelayInviteUpdated(updated.toUri())
+                    },
+                )
+            } catch (_: Exception) {
+                return Result.Error("Convite de relay inválido ou expirado.")
+            }
+            return try {
+                val body = request.body?.let { requestBody ->
+                    val buffer = Buffer()
+                    requestBody.writeTo(buffer)
+                    parseObjectOrEmpty(buffer.readUtf8())
+                } ?: JSONObject()
+                val gatewayPath = "/api/v1" + request.url.encodedPath
+                val response = runBlocking {
+                    transport.request(
+                        method = request.method,
+                        path = gatewayPath,
+                        body = body,
+                        token = request.header(RELAY_TOKEN_HEADER).orEmpty(),
+                    )
+                }
+                val status = response.optInt("status", 502)
+                if (status !in 200..299) {
+                    Result.Error(mapHttpError(status, ""), isNetworkError = false, httpCode = status)
+                } else {
+                    parser(response.optString("body", "{}"))
+                }
+            } catch (e: IOException) {
+                Result.Error(message = mapNetworkError(e), isNetworkError = true)
+            } catch (e: Exception) {
+                Result.Error(message = e.message ?: "Falha na comunicação pelo relay.", isNetworkError = true)
+            } finally {
+                transport.close()
+            }
+        }
+
         return try {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
@@ -484,7 +650,12 @@ class TermaiApi(
 
     private fun requestBuilder(fullUrl: String, token: String): Request.Builder {
         val builder = Request.Builder().url(fullUrl)
-        if (token.isNotBlank()) {
+        val host = runCatching { java.net.URL(fullUrl).host }.getOrDefault("")
+        val relayInviteUri = relayInviteByHost[host]
+        if (host.endsWith(".relay.invalid") && !relayInviteUri.isNullOrBlank()) {
+            builder.header(RELAY_INVITE_HEADER, relayInviteUri)
+            builder.header(RELAY_TOKEN_HEADER, token.trim())
+        } else if (token.isNotBlank()) {
             builder.header("Authorization", "Bearer ${token.trim()}")
         }
         return builder
@@ -511,12 +682,41 @@ class TermaiApi(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private const val RELAY_INVITE_HEADER = "X-Termai-Relay-Invite"
+        private const val RELAY_TOKEN_HEADER = "X-Termai-Relay-Token"
+        private val relayInviteByGatewayId = ConcurrentHashMap<String, String>()
+        private val relayInviteByHost = ConcurrentHashMap<String, String>()
+
+        private fun relayHost(invite: RelayInvite): String = "gw-${invite.fingerprint.take(24)}.relay.invalid"
+
+        private fun rememberRelayInvite(rawInvite: String) {
+            val invite = RelayInvite.parse(rawInvite)
+            val existing = relayInviteByGatewayId[invite.gatewayId]?.let { runCatching { RelayInvite.parse(it) }.getOrNull() }
+            if (existing == null || invite.expiresAt > existing.expiresAt) {
+                val canonical = invite.toUri()
+                relayInviteByGatewayId[invite.gatewayId] = canonical
+                relayInviteByHost[relayHost(invite)] = canonical
+            }
+        }
+
+        fun isPairingCode(value: String): Boolean = value.matches(Regex("^[0-9]{6}$"))
 
         fun normalizeBaseUrl(raw: String): String? {
-            val trimmed = raw.trim().trimEnd('/')
+            val trimmed = raw.trim()
             if (trimmed.isEmpty()) return null
-            if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) return null
-            return trimmed
+            if (trimmed == "relay://saved") {
+                val saved = relayInviteByGatewayId.values.firstOrNull() ?: return null
+                val invite = runCatching { RelayInvite.parse(saved) }.getOrNull() ?: return null
+                return "https://${relayHost(invite)}"
+            }
+            if (trimmed.startsWith("termai://pair?")) {
+                val invite = runCatching { RelayInvite.parse(trimmed) }.getOrNull() ?: return null
+                rememberRelayInvite(trimmed)
+                return "https://${relayHost(invite)}"
+            }
+            val normalized = trimmed.trimEnd('/')
+            if (!normalized.startsWith("https://") && !normalized.startsWith("http://")) return null
+            return normalized
         }
 
         fun iconForTool(toolName: String): ToolIconType {

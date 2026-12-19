@@ -263,12 +263,12 @@ fun ConnectionScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = stringResource(R.string.conn_server_url_label),
+                        text = if (connection.serverUrl == "relay://saved") "Relay seguro (pareado)" else stringResource(R.string.conn_server_url_label),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     OutlinedTextField(
-                        value = connection.serverUrl,
+                        value = if (connection.serverUrl == "relay://saved") "Relay seguro (pareado)" else connection.serverUrl,
                         onValueChange = onServerUrlChange,
                         singleLine = true,
                         textStyle = TermAiTheme.monoTypography.monoSm.copy(
@@ -298,7 +298,11 @@ fun ConnectionScreen(
                             .testTag("server_url_input"),
                     )
                     Text(
-                        text = stringResource(R.string.conn_server_url_hint),
+                        text = when {
+                            connection.serverUrl.startsWith("termai://pair?") -> "Convite recebido por QR. Informe abaixo o código de seis dígitos exibido no Gateway."
+                            connection.serverUrl == "relay://saved" -> "Convite e credenciais do relay estão salvos com proteção do Android."
+                            else -> stringResource(R.string.conn_server_url_hint)
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -306,7 +310,7 @@ fun ConnectionScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = stringResource(R.string.conn_token_label),
+                        text = if (connection.serverUrl.startsWith("termai://pair?")) "Código de pareamento (6 dígitos)" else stringResource(R.string.conn_token_label),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -319,7 +323,7 @@ fun ConnectionScreen(
                         ),
                         placeholder = {
                             Text(
-                                text = stringResource(R.string.conn_token_placeholder),
+                                text = if (connection.serverUrl.startsWith("termai://pair?")) "123456" else stringResource(R.string.conn_token_placeholder),
                                 style = TermAiTheme.monoTypography.monoSm,
                                 color = MaterialTheme.colorScheme.outline,
                             )

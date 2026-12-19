@@ -4,6 +4,8 @@ import com.example.data.TermaiApi
 import com.example.data.ToolIconType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TermaiApiTest {
@@ -13,6 +15,14 @@ class TermaiApiTest {
         assertEquals("https://ponte.exemplo.dev", TermaiApi.normalizeBaseUrl("https://ponte.exemplo.dev///"))
         assertNull(TermaiApi.normalizeBaseUrl(""))
         assertNull(TermaiApi.normalizeBaseUrl("ftp://invalid"))
+    }
+
+    @Test
+    fun `pairing code accepts exactly six decimal digits`() {
+        assertTrue(TermaiApi.isPairingCode("012345"))
+        assertFalse(TermaiApi.isPairingCode("12345"))
+        assertFalse(TermaiApi.isPairingCode("1234567"))
+        assertFalse(TermaiApi.isPairingCode("12a456"))
     }
 
     @Test

@@ -57,8 +57,32 @@ class SecureTokenStore(context: Context) {
         }
     }
 
+    /** Stores the rotating one-time relay grant and pinned gateway identity encrypted at rest. */
+    fun saveRelayInvite(rawInvite: String): Boolean {
+        val clean = rawInvite.trim()
+        if (clean.isEmpty()) {
+            prefs.edit().remove(KEY_RELAY_INVITE).apply()
+            return true
+        }
+        val secretKey = getOrCreateKey() ?: return false
+        val payload = runCatching { encrypt(clean, secretKey) }.getOrNull() ?: return false
+        prefs.edit().putString(KEY_RELAY_INVITE, PREFIX_ENC + payload).apply()
+        return true
+    }
+
+    fun readRelayInvite(): String {
+        val stored = prefs.getString(KEY_RELAY_INVITE, null) ?: return ""
+        if (!stored.startsWith(PREFIX_ENC)) return ""
+        val secretKey = getOrCreateKey() ?: return ""
+        return runCatching { decrypt(stored.removePrefix(PREFIX_ENC), secretKey) }.getOrDefault("")
+    }
+
     fun clearToken() {
         prefs.edit().remove(KEY_ENCRYPTED_TOKEN).apply()
+    }
+
+    fun clearRelayInvite() {
+        prefs.edit().remove(KEY_RELAY_INVITE).apply()
     }
 
     private fun getOrCreateKey(): SecretKey? {
@@ -105,6 +129,7 @@ class SecureTokenStore(context: Context) {
     companion object {
         private const val PREFS_NAME = "termai_secure_prefs"
         private const val KEY_ENCRYPTED_TOKEN = "bridge_token_enc"
+        private const val KEY_RELAY_INVITE = "relay_invite_enc"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "termai_remoto_token_key_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
