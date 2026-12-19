@@ -7,7 +7,7 @@ class PreferencesStore(context: Context) {
     private val secureTokenStore = SecureTokenStore(context)
 
     var serverUrl: String
-        get() = prefs.getString(KEY_SERVER_URL, "") ?: ""
+        get() = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL).orEmpty().ifBlank { DEFAULT_SERVER_URL }
         set(value) {
             prefs.edit().putString(KEY_SERVER_URL, value.trim()).apply()
         }
@@ -55,6 +55,7 @@ class PreferencesStore(context: Context) {
         }
 
     companion object {
+        const val DEFAULT_SERVER_URL = "https://termai-remote.nyc.viaduct.sh"
         private const val PREFS_NAME = "termai_remoto_prefs"
         private const val KEY_SERVER_URL = "bridge_url"
         private const val KEY_HAS_CONNECTED = "has_connected_once"
