@@ -115,6 +115,7 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
         val token = current.accessToken.trim()
 
         val isRelayInvite = url.startsWith("termai://pair?")
+        val isDirectPairingCode = !isRelayInvite && TermaiApi.isPairingCode(token)
         if (!isRelayInvite && TermaiApi.normalizeBaseUrl(url) == null) {
             _uiState.update {
                 it.copy(
@@ -163,18 +164,24 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
                         effectiveUrl = "relay://saved"
                         effectiveToken = pairing.data.accessToken
                         secureTokens.saveRelayInvite(pairing.data.updatedInviteUri)
-                        secureTokens.saveToken(effectiveToken)
                     }
+                }
+            } else if (isDirectPairingCode) {
+                when (val pairing = api.pairDirect(url, token)) {
+                    is TermaiApi.Result.Error -> {
+                        _uiState.update {
+                            it.copy(connection = it.connection.copy(isTesting = false, isConnected = false, errorMessage = pairing.message))
+                        }
+                        return@launch
+                    }
+                    is TermaiApi.Result.Success -> effectiveToken = pairing.data
                 }
             }
             when (val res = api.health(effectiveUrl, effectiveToken)) {
                 is TermaiApi.Result.Success -> {
                     prefs.serverUrl = effectiveUrl
-                    prefs.accessToken = if (isRelayInvite) "" else effectiveToken
-                    if (!isRelayInvite) {
-                        secureTokens.clearRelayInvite()
-                        secureTokens.clearToken()
-                    }
+                    prefs.accessToken = effectiveToken
+                    if (!isRelayInvite) secureTokens.clearRelayInvite()
                     prefs.hasConnectedOnce = true
                     prefs.bridgeVersion = res.data.termaiVersion
                     prefs.lastLatencyMs = res.data.latencyMs
