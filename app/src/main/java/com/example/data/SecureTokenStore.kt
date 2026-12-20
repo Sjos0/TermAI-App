@@ -16,73 +16,105 @@ import javax.crypto.spec.GCMParameterSpec
  * Nenhuma dependência externa pesada; compatível com minSdk 26 (Android 8+) e armeabi-v7a.
  * Nunca imprime token em logs.
  */
-class SecureTokenStore(context: Context) {
+interface TokenStorage {
+    fun saveToken(rawToken: String): Boolean
+    fun readToken(): String
+    fun saveRelayInvite(rawInvite: String): Boolean
+    fun readRelayInvite(): String
+    fun clearToken()
+    fun clearRelayInvite()
+}
+
+class SecureTokenStore(context: Context) : TokenStorage {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun saveToken(rawToken: String) {
+    override fun saveToken(rawToken: String): Boolean {
         val clean = rawToken.trim()
-        if (clean.isEmpty()) {
-            prefs.edit().remove(KEY_ENCRYPTED_TOKEN).apply()
-            return
-        }
+        if (clean.isEmpty()) return prefs.edit().remove(KEY_ENCRYPTED_TOKEN).commit()
+
         val secretKey = getOrCreateKey()
-        val payload = if (secretKey != null) {
-            runCatching { encrypt(clean, secretKey) }.getOrNull()
-        } else {
-            null
+        if (secretKey == null) {
+            prefs.edit().remove(KEY_ENCRYPTED_TOKEN).commit()
+            return false
         }
-        // Salva somente cifrado quando Keystore está disponível; em ambientes de teste JVM sem Keystore, usa prefixo explícito.
-        val stored = if (payload != null) {
-            PREFIX_ENC + payload
-        } else {
-            PREFIX_RAW + Base64.encodeToString(clean.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
+        val payload = runCatching { encrypt(clean, secretKey) }.getOrNull()
+        if (payload == null) {
+            prefs.edit().remove(KEY_ENCRYPTED_TOKEN).commit()
+            return false
         }
-        prefs.edit().putString(KEY_ENCRYPTED_TOKEN, stored).apply()
+
+        val stored = PREFIX_ENC + payload
+        if (!prefs.edit().putString(KEY_ENCRYPTED_TOKEN, stored).commit()) {
+            prefs.edit().remove(KEY_ENCRYPTED_TOKEN).commit()
+            return false
+        }
+        if (readToken() == clean) return true
+
+        prefs.edit().remove(KEY_ENCRYPTED_TOKEN).commit()
+        return false
     }
 
-    fun readToken(): String {
+    override fun readToken(): String {
         val stored = prefs.getString(KEY_ENCRYPTED_TOKEN, null) ?: return ""
         return when {
             stored.startsWith(PREFIX_ENC) -> {
                 val secretKey = getOrCreateKey() ?: return ""
                 runCatching { decrypt(stored.removePrefix(PREFIX_ENC), secretKey) }.getOrDefault("")
             }
-            stored.startsWith(PREFIX_RAW) -> {
-                runCatching {
-                    val bytes = Base64.decode(stored.removePrefix(PREFIX_RAW), Base64.NO_WRAP)
+            stored.startsWith(LEGACY_PREFIX_RAW) -> {
+                val legacyToken = runCatching {
+                    val bytes = Base64.decode(stored.removePrefix(LEGACY_PREFIX_RAW), Base64.NO_WRAP)
                     String(bytes, StandardCharsets.UTF_8)
                 }.getOrDefault("")
+                if (legacyToken.isNotBlank() && saveToken(legacyToken)) legacyToken else {
+                    prefs.edit().remove(KEY_ENCRYPTED_TOKEN).commit()
+                    ""
+                }
             }
             else -> ""
         }
     }
 
     /** Stores the rotating one-time relay grant and pinned gateway identity encrypted at rest. */
-    fun saveRelayInvite(rawInvite: String): Boolean {
+    override fun saveRelayInvite(rawInvite: String): Boolean {
         val clean = rawInvite.trim()
         if (clean.isEmpty()) {
-            prefs.edit().remove(KEY_RELAY_INVITE).apply()
+            return prefs.edit().remove(KEY_RELAY_INVITE).commit()
             return true
         }
-        val secretKey = getOrCreateKey() ?: return false
-        val payload = runCatching { encrypt(clean, secretKey) }.getOrNull() ?: return false
-        prefs.edit().putString(KEY_RELAY_INVITE, PREFIX_ENC + payload).apply()
-        return true
+        val secretKey = getOrCreateKey()
+        if (secretKey == null) {
+            prefs.edit().remove(KEY_RELAY_INVITE).commit()
+            return false
+        }
+        val payload = runCatching { encrypt(clean, secretKey) }.getOrNull()
+        if (payload == null) {
+            prefs.edit().remove(KEY_RELAY_INVITE).commit()
+            return false
+        }
+        val stored = PREFIX_ENC + payload
+        if (!prefs.edit().putString(KEY_RELAY_INVITE, stored).commit()) {
+            prefs.edit().remove(KEY_RELAY_INVITE).commit()
+            return false
+        }
+        if (readRelayInvite() == clean) return true
+        prefs.edit().remove(KEY_RELAY_INVITE).commit()
+        return false
     }
 
-    fun readRelayInvite(): String {
+    override fun readRelayInvite(): String {
         val stored = prefs.getString(KEY_RELAY_INVITE, null) ?: return ""
         if (!stored.startsWith(PREFIX_ENC)) return ""
         val secretKey = getOrCreateKey() ?: return ""
         return runCatching { decrypt(stored.removePrefix(PREFIX_ENC), secretKey) }.getOrDefault("")
     }
 
-    fun clearToken() {
-        prefs.edit().remove(KEY_ENCRYPTED_TOKEN).apply()
+    override fun clearToken() {
+        prefs.edit().remove(KEY_ENCRYPTED_TOKEN).commit()
     }
 
-    fun clearRelayInvite() {
-        prefs.edit().remove(KEY_RELAY_INVITE).apply()
+    override fun clearRelayInvite() {
+        prefs.edit().remove(KEY_RELAY_INVITE).commit()
     }
 
     private fun getOrCreateKey(): SecretKey? {
@@ -135,6 +167,6 @@ class SecureTokenStore(context: Context) {
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_TAG_BITS = 128
         private const val PREFIX_ENC = "v1enc:"
-        private const val PREFIX_RAW = "v1raw:"
+        private const val LEGACY_PREFIX_RAW = "v1raw:"
     }
 }

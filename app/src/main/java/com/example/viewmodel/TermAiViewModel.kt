@@ -8,6 +8,8 @@ import com.example.data.AppRoute
 import com.example.data.ApprovalStatus
 import com.example.data.ChatItem
 import com.example.data.ChatSession
+import com.example.data.ConnectionAttempt
+import com.example.data.ConnectionCoordinator
 import com.example.data.ConnectionState
 import com.example.data.FontSizeOption
 import com.example.data.LocalCacheDb
@@ -19,6 +21,7 @@ import com.example.data.SecureTokenStore
 import com.example.data.SettingsState
 import com.example.data.TermAiUiState
 import com.example.data.TermaiApi
+import com.example.data.connectedToGateway
 import com.example.data.TermaiNotifications
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -34,13 +37,14 @@ import kotlinx.coroutines.launch
 import okhttp3.Call
 
 class TermAiViewModel(application: Application) : AndroidViewModel(application) {
-    private val prefs = PreferencesStore(application)
     private val secureTokens = SecureTokenStore(application)
+    private val prefs = PreferencesStore(application, secureTokens)
     private val cacheDb = LocalCacheDb(application)
     private val api = TermaiApi(
         initialRelayInviteUri = secureTokens.readRelayInvite().ifBlank { null },
         onRelayInviteUpdated = { secureTokens.saveRelayInvite(it) },
     )
+    private val connectionCoordinator = ConnectionCoordinator(api, prefs, secureTokens)
 
     private val streamingJobs = mutableMapOf<String, Job>()
     private val activeCalls = mutableMapOf<String, Call>()
@@ -150,76 +154,34 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 )
             }
-            var effectiveUrl = url
-            var effectiveToken = token
-            if (isRelayInvite) {
-                when (val pairing = api.pairViaRelay(url, token)) {
-                    is TermaiApi.Result.Error -> {
-                        _uiState.update {
-                            it.copy(connection = it.connection.copy(isTesting = false, isConnected = false, errorMessage = pairing.message))
-                        }
-                        return@launch
-                    }
-                    is TermaiApi.Result.Success -> {
-                        effectiveUrl = "relay://saved"
-                        effectiveToken = pairing.data.accessToken
-                        secureTokens.saveRelayInvite(pairing.data.updatedInviteUri)
-                    }
-                }
-            } else if (isDirectPairingCode) {
-                when (val pairing = api.pairDirect(url, token)) {
-                    is TermaiApi.Result.Error -> {
-                        _uiState.update {
-                            it.copy(connection = it.connection.copy(isTesting = false, isConnected = false, errorMessage = pairing.message))
-                        }
-                        return@launch
-                    }
-                    is TermaiApi.Result.Success -> effectiveToken = pairing.data
-                }
-            }
-            when (val res = api.health(effectiveUrl, effectiveToken)) {
-                is TermaiApi.Result.Success -> {
-                    prefs.serverUrl = effectiveUrl
-                    prefs.accessToken = effectiveToken
-                    if (!isRelayInvite) secureTokens.clearRelayInvite()
-                    prefs.hasConnectedOnce = true
-                    prefs.bridgeVersion = res.data.termaiVersion
-                    prefs.lastLatencyMs = res.data.latencyMs
-
+            when (val attempt = connectionCoordinator.connect(url, token)) {
+                is ConnectionAttempt.Failed -> {
                     _uiState.update {
                         it.copy(
                             connection = it.connection.copy(
-                                serverUrl = effectiveUrl,
-                                accessToken = effectiveToken,
-                                isTesting = false,
-                                isConnected = true,
-                                latencyMs = res.data.latencyMs,
-                                termaiVersion = res.data.termaiVersion,
-                                errorMessage = null,
-                            ),
-                            settings = it.settings.copy(
-                                lastTestLatencyMs = res.data.latencyMs,
-                                testStatusMessage = "Conectado · ${res.data.latencyMs} ms",
-                            ),
-                            isOffline = false,
-                            offlineBannerMessage = null,
-                            route = AppRoute.MainShell,
-                            selectedTab = MainTab.CONVERSATIONS,
-                        )
-                    }
-                    refreshSessions()
-                    loadModels()
-                }
-                is TermaiApi.Result.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            connection = it.connection.copy(
+                                serverUrl = attempt.serverUrl,
+                                accessToken = attempt.accessToken,
                                 isTesting = false,
                                 isConnected = false,
-                                errorMessage = res.message,
+                                errorMessage = attempt.message,
                             )
                         )
                     }
+                    return@launch
+                }
+                is ConnectionAttempt.Connected -> {
+                    val effectiveUrl = attempt.serverUrl
+                    val effectiveToken = attempt.accessToken
+                    val health = attempt.health
+                    prefs.serverUrl = effectiveUrl
+                    if (effectiveUrl != "relay://saved") secureTokens.clearRelayInvite()
+                    prefs.hasConnectedOnce = true
+                    prefs.bridgeVersion = health.termaiVersion
+                    prefs.lastLatencyMs = health.latencyMs
+
+                    _uiState.update { it.connectedToGateway(effectiveUrl, effectiveToken, health) }
+                    refreshSessions()
+                    loadModels()
                 }
             }
         }

@@ -45,7 +45,7 @@ class TermaiApi(
     private val streamClient: OkHttpClient = defaultStreamClient(),
     initialRelayInviteUri: String? = null,
     private val onRelayInviteUpdated: (String) -> Unit = {},
-) {
+) : GatewayConnectionApi {
     init { initialRelayInviteUri?.let { runCatching { rememberRelayInvite(it) } } }
     sealed interface Result<out T> {
         data class Success<T>(val data: T) : Result<T>
@@ -72,7 +72,7 @@ class TermaiApi(
         data class Error(val message: String) : StreamEvent
     }
 
-    suspend fun health(baseUrl: String, token: String): Result<HealthResponse> =
+    override suspend fun health(baseUrl: String, token: String): Result<HealthResponse> =
         withContext(Dispatchers.IO) {
             val url = normalizeBaseUrl(baseUrl) ?: return@withContext Result.Error(
                 "Endereço inválido. Use http:// ou https://.",
@@ -404,7 +404,7 @@ class TermaiApi(
     }
 
     /** Exchanges the six-digit local Gateway pairing code through the encrypted relay. */
-    suspend fun pairViaRelay(inviteUri: String, pairingCode: String): Result<RelayPairingResult> =
+    override suspend fun pairViaRelay(inviteUri: String, pairingCode: String): Result<RelayPairingResult> =
         withContext(Dispatchers.IO) {
             val invite = runCatching { RelayInvite.parse(inviteUri) }.getOrElse {
                 return@withContext Result.Error("Convite de pareamento inválido ou expirado.")
@@ -431,7 +431,7 @@ class TermaiApi(
         }
 
     /** Exchanges a one-time six-digit Gateway code directly over the HTTPS bridge. */
-    suspend fun pairDirect(baseUrl: String, pairingCode: String): Result<String> =
+    override suspend fun pairDirect(baseUrl: String, pairingCode: String): Result<String> =
         withContext(Dispatchers.IO) {
             val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
             if (!isPairingCode(pairingCode)) {

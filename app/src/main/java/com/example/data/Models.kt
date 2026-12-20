@@ -166,3 +166,28 @@ data class TermAiUiState(
 
     fun sessionById(id: String): ChatSession? = sessions.firstOrNull { it.id == id }
 }
+
+
+internal fun TermAiUiState.connectedToGateway(
+    serverUrl: String,
+    accessToken: String,
+    health: TermaiApi.HealthResponse,
+): TermAiUiState = copy(
+    connection = connection.copy(
+        serverUrl = serverUrl,
+        accessToken = accessToken,
+        isTesting = false,
+        isConnected = true,
+        latencyMs = health.latencyMs,
+        termaiVersion = health.termaiVersion,
+        errorMessage = null,
+    ),
+    settings = settings.copy(
+        lastTestLatencyMs = health.latencyMs,
+        testStatusMessage = "Conectado · ${health.latencyMs} ms",
+    ),
+    isOffline = false,
+    offlineBannerMessage = null,
+    route = AppRoute.MainShell,
+    selectedTab = MainTab.CONVERSATIONS,
+)

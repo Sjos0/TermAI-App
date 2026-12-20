@@ -2,9 +2,11 @@ package com.example.data
 
 import android.content.Context
 
-class PreferencesStore(context: Context) {
+class PreferencesStore(
+    context: Context,
+    private val secureTokenStore: TokenStorage = SecureTokenStore(context),
+) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val secureTokenStore = SecureTokenStore(context)
 
     var serverUrl: String
         get() = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL).orEmpty().ifBlank { DEFAULT_SERVER_URL }
@@ -15,8 +17,10 @@ class PreferencesStore(context: Context) {
     var accessToken: String
         get() = secureTokenStore.readToken()
         set(value) {
-            secureTokenStore.saveToken(value)
+            saveAccessToken(value)
         }
+
+    fun saveAccessToken(token: String): Boolean = secureTokenStore.saveToken(token)
 
     var hasConnectedOnce: Boolean
         get() = prefs.getBoolean(KEY_HAS_CONNECTED, false)
