@@ -9,7 +9,9 @@ class PreferencesStore(
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     var serverUrl: String
-        get() = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL).orEmpty().ifBlank { DEFAULT_SERVER_URL }
+        get() = secureTokenStore.readServerUrl().ifBlank {
+            prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL).orEmpty().ifBlank { DEFAULT_SERVER_URL }
+        }
         set(value) {
             prefs.edit().putString(KEY_SERVER_URL, value.trim()).apply()
         }

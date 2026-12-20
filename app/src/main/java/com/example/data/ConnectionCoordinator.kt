@@ -27,6 +27,11 @@ internal class ConnectionCoordinator(
     suspend fun connect(serverUrl: String, credential: String): ConnectionAttempt {
         var effectiveUrl = serverUrl
         var effectiveToken = credential
+        var relayInviteToPersist = if (serverUrl == "relay://saved") {
+            secureTokens.readRelayInvite().ifBlank { null }
+        } else {
+            null
+        }
         val isRelayInvite = serverUrl.startsWith("termai://pair?")
         val isDirectPairingCode = !isRelayInvite && TermaiApi.isPairingCode(credential)
 
@@ -37,13 +42,7 @@ internal class ConnectionCoordinator(
                 is TermaiApi.Result.Success -> {
                     effectiveUrl = "relay://saved"
                     effectiveToken = pairing.data.accessToken
-                    if (!secureTokens.saveRelayInvite(pairing.data.updatedInviteUri)) {
-                        return ConnectionAttempt.Failed(
-                            effectiveUrl,
-                            effectiveToken,
-                            "Não foi possível proteger o convite atualizado. Verifique o armazenamento seguro e tente novamente.",
-                        )
-                    }
+                    relayInviteToPersist = pairing.data.updatedInviteUri
                 }
             }
         } else if (isDirectPairingCode) {
@@ -54,11 +53,11 @@ internal class ConnectionCoordinator(
             }
         }
 
-        if (!secureTokens.saveToken(effectiveToken)) {
+        if (!secureTokens.saveConnection(effectiveUrl, effectiveToken, relayInviteToPersist)) {
             return ConnectionAttempt.Failed(
                 effectiveUrl,
                 effectiveToken,
-                "Não foi possível proteger o token neste dispositivo. O token foi mantido apenas nesta tela; tente novamente após verificar o armazenamento seguro.",
+                "Não foi possível salvar o endereço e proteger a credencial de forma consistente. Verifique o armazenamento seguro e tente novamente.",
             )
         }
 

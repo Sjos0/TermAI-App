@@ -42,7 +42,6 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
     private val cacheDb = LocalCacheDb(application)
     private val api = TermaiApi(
         initialRelayInviteUri = secureTokens.readRelayInvite().ifBlank { null },
-        onRelayInviteUpdated = { secureTokens.saveRelayInvite(it) },
     )
     private val connectionCoordinator = ConnectionCoordinator(api, secureTokens)
 
@@ -55,7 +54,9 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         val savedRelayInvite = secureTokens.readRelayInvite()
-        val savedUrl = if (savedRelayInvite.isNotBlank()) "relay://saved" else prefs.serverUrl
+        val savedUrl = secureTokens.readServerUrl().ifBlank {
+            if (savedRelayInvite.isNotBlank()) "relay://saved" else prefs.serverUrl
+        }
         val savedToken = if (savedRelayInvite.isNotBlank()) secureTokens.readToken() else prefs.accessToken
         val hasSavedConnection = prefs.hasConnectedOnce && savedUrl.isNotBlank() && savedToken.isNotBlank()
         val cachedSessions = runCatching { cacheDb.loadSessions() }.getOrDefault(emptyList())

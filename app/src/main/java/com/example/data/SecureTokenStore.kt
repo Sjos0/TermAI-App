@@ -19,6 +19,8 @@ import javax.crypto.spec.GCMParameterSpec
 interface TokenStorage {
     fun saveToken(rawToken: String): Boolean
     fun readToken(): String
+    fun saveConnection(serverUrl: String, rawToken: String, relayInvite: String?): Boolean
+    fun readServerUrl(): String
     fun saveRelayInvite(rawInvite: String): Boolean
     fun readRelayInvite(): String
     fun clearToken()
@@ -53,6 +55,51 @@ class SecureTokenStore(context: Context) : TokenStorage {
         prefs.edit().remove(KEY_ENCRYPTED_TOKEN).commit()
         return false
     }
+
+    /**
+     * Commits the effective Gateway URL, encrypted bearer, and optional rotating relay
+     * invite in one SharedPreferences transaction. A process death can therefore never
+     * restore a token with the previous Gateway URL (or a stale relay invite).
+     */
+    override fun saveConnection(serverUrl: String, rawToken: String, relayInvite: String?): Boolean {
+        val cleanUrl = serverUrl.trim()
+        val cleanToken = rawToken.trim()
+        val cleanInvite = relayInvite?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanUrl.isEmpty() || cleanToken.isEmpty()) return false
+
+        val secretKey = getOrCreateKey() ?: return false
+        val encryptedToken = runCatching { encrypt(cleanToken, secretKey) }.getOrNull() ?: return false
+        val encryptedInvite = cleanInvite?.let { invite ->
+            runCatching { encrypt(invite, secretKey) }.getOrNull() ?: return false
+        }
+
+        val editor = prefs.edit()
+            .putString(KEY_SERVER_URL, cleanUrl)
+            .putString(KEY_ENCRYPTED_TOKEN, PREFIX_ENC + encryptedToken)
+        if (encryptedInvite != null) {
+            editor.putString(KEY_RELAY_INVITE, PREFIX_ENC + encryptedInvite)
+        } else {
+            editor.remove(KEY_RELAY_INVITE)
+        }
+
+        if (!editor.commit()) return false
+
+        val verified = readServerUrl() == cleanUrl &&
+            readToken() == cleanToken &&
+            readRelayInvite() == (cleanInvite ?: "")
+        if (verified) return true
+
+        // Fail closed: do not leave a partially readable connection tuple behind.
+        prefs.edit()
+            .remove(KEY_SERVER_URL)
+            .remove(KEY_ENCRYPTED_TOKEN)
+            .remove(KEY_RELAY_INVITE)
+            .commit()
+        return false
+    }
+
+    override fun readServerUrl(): String =
+        prefs.getString(KEY_SERVER_URL, "").orEmpty()
 
     override fun readToken(): String {
         val stored = prefs.getString(KEY_ENCRYPTED_TOKEN, null) ?: return ""
@@ -161,6 +208,7 @@ class SecureTokenStore(context: Context) : TokenStorage {
     companion object {
         private const val PREFS_NAME = "termai_secure_prefs"
         private const val KEY_ENCRYPTED_TOKEN = "bridge_token_enc"
+        private const val KEY_SERVER_URL = "bridge_url"
         private const val KEY_RELAY_INVITE = "relay_invite_enc"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "termai_remoto_token_key_v1"
