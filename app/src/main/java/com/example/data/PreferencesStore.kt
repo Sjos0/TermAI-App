@@ -27,8 +27,15 @@ class PreferencesStore(
     var hasConnectedOnce: Boolean
         get() = prefs.getBoolean(KEY_HAS_CONNECTED, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_HAS_CONNECTED, value).apply()
+            setConnectionValidated(value)
         }
+
+    /**
+     * Commits the validation marker synchronously so a process death cannot restore
+     * a previous Gateway as connected while a different Gateway is being tested.
+     */
+    fun setConnectionValidated(validated: Boolean): Boolean =
+        prefs.edit().putBoolean(KEY_HAS_CONNECTED, validated).commit()
 
     var bridgeVersion: String
         get() = prefs.getString(KEY_BRIDGE_VERSION, "") ?: ""

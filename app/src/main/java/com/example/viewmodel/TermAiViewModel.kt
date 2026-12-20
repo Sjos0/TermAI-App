@@ -11,6 +11,7 @@ import com.example.data.ChatSession
 import com.example.data.ConnectionAttempt
 import com.example.data.ConnectionCoordinator
 import com.example.data.ConnectionState
+import com.example.data.ConnectionValidationState
 import com.example.data.FontSizeOption
 import com.example.data.LocalCacheDb
 import com.example.data.MainTab
@@ -21,8 +22,9 @@ import com.example.data.SecureTokenStore
 import com.example.data.SettingsState
 import com.example.data.TermAiUiState
 import com.example.data.TermaiApi
-import com.example.data.connectedToGateway
 import com.example.data.TermaiNotifications
+import com.example.data.connectedToGateway
+import com.example.data.restoreSavedConnection
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -44,6 +46,10 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
         initialRelayInviteUri = secureTokens.readRelayInvite().ifBlank { null },
     )
     private val connectionCoordinator = ConnectionCoordinator(api, secureTokens)
+    private val connectionValidation = ConnectionValidationState(
+        isValidated = { prefs.hasConnectedOnce },
+        persistValidation = prefs::setConnectionValidated,
+    )
 
     private val streamingJobs = mutableMapOf<String, Job>()
     private val activeCalls = mutableMapOf<String, Call>()
@@ -58,35 +64,29 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
             if (savedRelayInvite.isNotBlank()) "relay://saved" else prefs.serverUrl
         }
         val savedToken = if (savedRelayInvite.isNotBlank()) secureTokens.readToken() else prefs.accessToken
-        val hasSavedConnection = prefs.hasConnectedOnce && savedUrl.isNotBlank() && savedToken.isNotBlank()
         val cachedSessions = runCatching { cacheDb.loadSessions() }.getOrDefault(emptyList())
         val cachedModels = runCatching { cacheDb.loadModels() }.getOrDefault(emptyList())
         val cacheBytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
 
-        _uiState = MutableStateFlow(
-            TermAiUiState(
-                route = if (hasSavedConnection) AppRoute.MainShell else AppRoute.Connection(fromSettings = false),
-                connection = ConnectionState(
-                    serverUrl = savedUrl,
-                    accessToken = savedToken,
-                    isConnected = hasSavedConnection,
-                    latencyMs = prefs.lastLatencyMs,
-                    termaiVersion = prefs.bridgeVersion,
-                ),
-                settings = SettingsState(
-                    isDarkTheme = prefs.isDarkTheme,
-                    fontSize = prefs.fontSize,
-                    cacheSizeBytes = cacheBytes,
-                    lastTestLatencyMs = prefs.lastLatencyMs,
-                    notificationsEnabled = prefs.notificationsEnabled,
-                ),
-                sessions = cachedSessions,
-                models = cachedModels,
-            )
-        )
+        val initialState = TermAiUiState(
+            connection = ConnectionState(
+                latencyMs = prefs.lastLatencyMs,
+                termaiVersion = prefs.bridgeVersion,
+            ),
+            settings = SettingsState(
+                isDarkTheme = prefs.isDarkTheme,
+                fontSize = prefs.fontSize,
+                cacheSizeBytes = cacheBytes,
+                lastTestLatencyMs = prefs.lastLatencyMs,
+                notificationsEnabled = prefs.notificationsEnabled,
+            ),
+            sessions = cachedSessions,
+            models = cachedModels,
+        ).restoreSavedConnection(savedUrl, savedToken, connectionValidation)
+        _uiState = MutableStateFlow(initialState)
         uiState = _uiState.asStateFlow()
 
-        if (hasSavedConnection) {
+        if (initialState.connection.isConnected) {
             refreshSessions()
             loadModels()
         }
@@ -144,6 +144,22 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        // A previously validated Gateway must not authenticate a newly persisted URL/token.
+        // Commit the invalidation before starting any network work so process recreation
+        // after a failed probe returns to the connection screen.
+        if (!connectionValidation.invalidateBeforeAttempt()) {
+            _uiState.update {
+                it.copy(
+                    connection = it.connection.copy(
+                        isTesting = false,
+                        isConnected = false,
+                        errorMessage = "Não foi possível atualizar o estado da conexão. Tente novamente.",
+                    )
+                )
+            }
+            return
+        }
+
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -176,7 +192,20 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
                     val health = attempt.health
                     prefs.serverUrl = effectiveUrl
                     if (effectiveUrl != "relay://saved") secureTokens.clearRelayInvite()
-                    prefs.hasConnectedOnce = true
+                    if (!connectionValidation.markValidated()) {
+                        _uiState.update {
+                            it.copy(
+                                connection = it.connection.copy(
+                                    serverUrl = effectiveUrl,
+                                    accessToken = effectiveToken,
+                                    isTesting = false,
+                                    isConnected = false,
+                                    errorMessage = "Conexão validada, mas não foi possível salvar o estado. Tente testar novamente.",
+                                )
+                            )
+                        }
+                        return@launch
+                    }
                     prefs.bridgeVersion = health.termaiVersion
                     prefs.lastLatencyMs = health.latencyMs
 

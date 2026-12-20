@@ -3,14 +3,17 @@ package com.example
 import com.example.data.AppRoute
 import com.example.data.ConnectionAttempt
 import com.example.data.ConnectionCoordinator
+import com.example.data.ConnectionValidationState
 import com.example.data.GatewayConnectionApi
 import com.example.data.MainTab
 import com.example.data.TermAiUiState
 import com.example.data.TermaiApi
 import com.example.data.TokenStorage
 import com.example.data.connectedToGateway
+import com.example.data.restoreSavedConnection
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -101,6 +104,77 @@ class ConnectionCoordinatorTest {
     }
 
     @Test
+    fun failedNewPairingInvalidatesPreviousConnectionValidationAcrossProcessRecreation() = runBlocking {
+        val durableValidation = FakeConnectionValidationStorage(validated = true)
+        val firstProcessValidation = ConnectionValidationState(
+            isValidated = durableValidation::read,
+            persistValidation = durableValidation::write,
+        )
+        val previousStartupState = TermAiUiState().restoreSavedConnection(
+            "https://old-gateway.example",
+            "old-bearer",
+            firstProcessValidation,
+        )
+        assertTrue(previousStartupState.connection.isConnected)
+        assertEquals(AppRoute.MainShell, previousStartupState.route)
+
+        // The ViewModel invalidates the previous success marker before probing a new Gateway.
+        assertTrue(firstProcessValidation.invalidateBeforeAttempt())
+
+        val durableCredentials = mutableMapOf<String, String>()
+        val storage = FakeTokenStorage(durableCredentials)
+        val api = FakeGatewayApi()
+        val coordinator = ConnectionCoordinator(api, storage)
+        val firstAttempt = coordinator.connect("https://new-gateway.example", "012345")
+
+        assertTrue(firstAttempt is ConnectionAttempt.Failed)
+        firstAttempt as ConnectionAttempt.Failed
+        assertEquals("https://new-gateway.example", firstAttempt.serverUrl)
+        assertEquals("bearer-issued-once", firstAttempt.accessToken)
+        assertEquals("https://new-gateway.example", storage.readServerUrl())
+        assertEquals("bearer-issued-once", storage.readToken())
+        assertEquals(1, api.pairCalls)
+
+        // A new ViewModel validation adapter sees the same durable false marker.
+        val recreatedProcessValidation = ConnectionValidationState(
+            isValidated = durableValidation::read,
+            persistValidation = durableValidation::write,
+        )
+        val recreatedStartupState = TermAiUiState().restoreSavedConnection(
+            storage.readServerUrl(),
+            storage.readToken(),
+            recreatedProcessValidation,
+        )
+        assertFalse(recreatedStartupState.connection.isConnected)
+        assertTrue(recreatedStartupState.route is AppRoute.Connection)
+        assertEquals("https://new-gateway.example", recreatedStartupState.connection.serverUrl)
+        assertEquals("bearer-issued-once", recreatedStartupState.connection.accessToken)
+
+        // Retry the persisted bearer: only health is called, and a successful probe
+        // is the sole operation allowed to make the connection restorable again.
+        val retry = coordinator.connect(storage.readServerUrl(), storage.readToken())
+        assertTrue(retry is ConnectionAttempt.Connected)
+        assertEquals(1, api.pairCalls)
+        assertEquals(
+            listOf("bearer-issued-once", "bearer-issued-once"),
+            api.healthTokens,
+        )
+        assertTrue(recreatedProcessValidation.markValidated())
+
+        val nextProcessValidation = ConnectionValidationState(
+            isValidated = durableValidation::read,
+            persistValidation = durableValidation::write,
+        )
+        val nextStartupState = TermAiUiState().restoreSavedConnection(
+            storage.readServerUrl(),
+            storage.readToken(),
+            nextProcessValidation,
+        )
+        assertTrue(nextStartupState.connection.isConnected)
+        assertEquals(AppRoute.MainShell, nextStartupState.route)
+    }
+
+    @Test
     fun connectionStopsBeforeHealthWhenAtomicSecurePersistenceFails() = runBlocking {
         val storage = FakeTokenStorage(saveConnectionResult = false)
         val api = FakeGatewayApi()
@@ -131,6 +205,15 @@ class ConnectionCoordinatorTest {
         assertEquals(MainTab.CONVERSATIONS, connected.selectedTab)
         assertTrue(connected.connection.isConnected)
         assertEquals("bearer-issued-once", connected.connection.accessToken)
+    }
+
+    private class FakeConnectionValidationStorage(var validated: Boolean) {
+        fun read(): Boolean = validated
+
+        fun write(value: Boolean): Boolean {
+            validated = value
+            return true
+        }
     }
 
     private class FakeTokenStorage(
