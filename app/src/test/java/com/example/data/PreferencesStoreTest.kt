@@ -12,12 +12,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28])
 class PreferencesStoreTest {
     @Test
-    fun freshInstallUsesTheDedicatedPublicGatewayAsDefaultUrl() {
+    fun freshInstallUsesThePublicRelayAsDefaultUrl() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val preferences = PreferencesStore(context, EmptyTokenStorage)
 
         assertEquals(
-            "https://termai-gateway-sjos0-live.sg.viaduct.sh",
+            "https://termai-relay.fariassamuel0000.workers.dev",
             preferences.serverUrl,
         )
     }
