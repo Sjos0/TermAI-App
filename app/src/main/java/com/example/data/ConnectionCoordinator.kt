@@ -24,7 +24,11 @@ internal class ConnectionCoordinator(
     private val api: GatewayConnectionApi,
     private val secureTokens: TokenStorage,
 ) {
-    suspend fun connect(serverUrl: String, credential: String): ConnectionAttempt {
+    suspend fun connect(
+        serverUrl: String,
+        credential: String,
+        onCredentialPersisted: (serverUrl: String, accessToken: String) -> Unit = { _, _ -> },
+    ): ConnectionAttempt {
         var effectiveUrl = serverUrl
         var effectiveToken = credential
         var relayInviteToPersist = if (serverUrl == "relay://saved") {
@@ -60,6 +64,10 @@ internal class ConnectionCoordinator(
                 "Não foi possível salvar o endereço e proteger a credencial de forma consistente. Verifique o armazenamento seguro e tente novamente.",
             )
         }
+
+        // Promote the exchanged bearer into the observable UI state before the health
+        // probe can suspend, fail, or be cancelled. Persistence above is already durable.
+        onCredentialPersisted(effectiveUrl, effectiveToken)
 
         return when (val result = api.health(effectiveUrl, effectiveToken)) {
             is TermaiApi.Result.Success ->

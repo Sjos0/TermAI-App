@@ -3,6 +3,7 @@ package com.example
 import com.example.data.AppRoute
 import com.example.data.ConnectionAttempt
 import com.example.data.ConnectionCoordinator
+import com.example.data.ConnectionState
 import com.example.data.ConnectionValidationState
 import com.example.data.GatewayConnectionApi
 import com.example.data.MainTab
@@ -11,6 +12,9 @@ import com.example.data.TermaiApi
 import com.example.data.TokenStorage
 import com.example.data.connectedToGateway
 import com.example.data.restoreSavedConnection
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,6 +61,58 @@ class ConnectionCoordinatorTest {
             api.healthUrls,
         )
         assertEquals(listOf("bearer-issued-once", "bearer-issued-once"), api.healthTokens)
+    }
+
+    @Test
+    fun directPairingPromotesBearerIntoObservableUiStateBeforeHealthCompletes() = runBlocking {
+        val healthStarted = CompletableDeferred<Unit>()
+        val allowHealthToFinish = CompletableDeferred<Unit>()
+        val storage = FakeTokenStorage()
+        val api = FakeGatewayApi(
+            healthStarted = healthStarted,
+            allowHealthToFinish = allowHealthToFinish,
+        )
+        val coordinator = ConnectionCoordinator(api, storage)
+        val uiState = MutableStateFlow(
+            TermAiUiState().copy(
+                connection = ConnectionState(
+                    serverUrl = "https://gateway.example",
+                    accessToken = "012345",
+                    isTesting = true,
+                ),
+            ),
+        )
+
+        val attempt = async {
+            coordinator.connect("https://gateway.example", "012345") { effectiveUrl, effectiveToken ->
+                uiState.value = uiState.value.copy(
+                    connection = uiState.value.connection.copy(
+                        serverUrl = effectiveUrl,
+                        accessToken = effectiveToken,
+                        isTesting = true,
+                        isConnected = false,
+                        errorMessage = null,
+                    ),
+                )
+            }
+        }
+
+        // The fake health request is now suspended. The UI must already hold the
+        // bearer returned by pairing, never the consumed six-digit code.
+        healthStarted.await()
+        assertEquals("bearer-issued-once", uiState.value.connection.accessToken)
+        assertEquals("https://gateway.example", uiState.value.connection.serverUrl)
+        assertTrue(uiState.value.connection.isTesting)
+        assertFalse(uiState.value.connection.isConnected)
+        assertFalse(attempt.isCompleted)
+        assertEquals(1, api.pairCalls)
+        assertEquals("bearer-issued-once", storage.readToken())
+
+        allowHealthToFinish.complete(Unit)
+        val result = attempt.await()
+        assertTrue(result is ConnectionAttempt.Failed)
+        assertEquals("bearer-issued-once", uiState.value.connection.accessToken)
+        assertEquals(1, api.pairCalls)
     }
 
     @Test
@@ -265,6 +321,8 @@ class ConnectionCoordinatorTest {
 
     private class FakeGatewayApi(
         private val relayPairingResult: TermaiApi.RelayPairingResult? = null,
+        private val healthStarted: CompletableDeferred<Unit>? = null,
+        private val allowHealthToFinish: CompletableDeferred<Unit>? = null,
     ) : GatewayConnectionApi {
         var pairCalls = 0
         var relayPairCalls = 0
@@ -292,6 +350,8 @@ class ConnectionCoordinatorTest {
             baseUrl: String,
             token: String,
         ): TermaiApi.Result<TermaiApi.HealthResponse> {
+            healthStarted?.complete(Unit)
+            allowHealthToFinish?.await()
             healthUrls += baseUrl
             healthTokens += token
             if (healthTokens.size == 1) {

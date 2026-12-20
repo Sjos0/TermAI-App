@@ -171,7 +171,19 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 )
             }
-            when (val attempt = connectionCoordinator.connect(url, token)) {
+            when (val attempt = connectionCoordinator.connect(url, token) { effectiveUrl, effectiveToken ->
+                _uiState.update {
+                    it.copy(
+                        connection = it.connection.copy(
+                            serverUrl = effectiveUrl,
+                            accessToken = effectiveToken,
+                            isTesting = true,
+                            isConnected = false,
+                            errorMessage = null,
+                        )
+                    )
+                }
+            }) {
                 is ConnectionAttempt.Failed -> {
                     _uiState.update {
                         it.copy(
