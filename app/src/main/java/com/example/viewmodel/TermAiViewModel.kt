@@ -120,7 +120,7 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
         val token = current.accessToken.trim()
 
         val isRelayInvite = url.startsWith("termai://pair?")
-        val isDirectPairingCode = !isRelayInvite && TermaiApi.isPairingCode(token)
+        val isRelayCodeEndpoint = TermaiApi.isRelayEndpoint(url)
         if (!isRelayInvite && TermaiApi.normalizeBaseUrl(url) == null) {
             _uiState.update {
                 it.copy(
@@ -137,7 +137,22 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(
                     connection = it.connection.copy(
                         isConnected = false,
-                        errorMessage = "Informe o token de acesso da ponte.",
+                        errorMessage = if (isRelayCodeEndpoint) {
+                            "Informe o código de seis dígitos exibido pelo Gateway."
+                        } else {
+                            "Informe o token de acesso da ponte."
+                        },
+                    )
+                )
+            }
+            return
+        }
+        if ((isRelayCodeEndpoint || isRelayInvite) && !TermaiApi.isPairingCode(token)) {
+            _uiState.update {
+                it.copy(
+                    connection = it.connection.copy(
+                        isConnected = false,
+                        errorMessage = "O código do relay deve conter exatamente seis dígitos.",
                     )
                 )
             }

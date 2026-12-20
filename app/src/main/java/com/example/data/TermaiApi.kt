@@ -4,6 +4,7 @@ import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
 import java.net.ConnectException
+import java.net.URI
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
@@ -431,6 +432,68 @@ class TermaiApi(
             }
         }
 
+    /** Exchanges the local Gateway code through the relay's HTTPS bootstrap endpoint. */
+    override suspend fun pairViaRelayCode(relayBaseUrl: String, pairingCode: String): Result<RelayPairingResult> =
+        withContext(Dispatchers.IO) {
+            val url = normalizeBaseUrl(relayBaseUrl) ?: return@withContext invalidUrlError()
+            if (!isRelayEndpoint(url)) {
+                return@withContext Result.Error("Informe o endereço HTTPS do relay.")
+            }
+            if (!isPairingCode(pairingCode)) {
+                return@withContext Result.Error("Código de pareamento inválido. Informe os seis dígitos exibidos pelo Gateway.")
+            }
+
+            val payload = JSONObject().put("code", pairingCode).toString()
+            val request = Request.Builder()
+                .url("$url/v1/pair")
+                .header("Accept", "application/json")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            val pairingClient = client.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .callTimeout(30, TimeUnit.SECONDS)
+                .build()
+
+            try {
+                pairingClient.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (body.length > 16_384) {
+                        return@withContext Result.Error("Resposta de pareamento muito grande.")
+                    }
+                    if (!response.isSuccessful) {
+                        return@withContext Result.Error(
+                            mapHttpError(response.code, body),
+                            isNetworkError = false,
+                            httpCode = response.code,
+                        )
+                    }
+                    val json = runCatching { JSONObject(body) }.getOrNull()
+                        ?: return@withContext Result.Error("Resposta de pareamento inválida.")
+                    val accessToken = json.optString("accessToken").trim()
+                    val inviteUri = json.optString("inviteUri").trim()
+                    if (accessToken.length !in 32..4096 || inviteUri.isBlank()) {
+                        return@withContext Result.Error("O relay não retornou as credenciais de pareamento esperadas.")
+                    }
+                    val invite = runCatching { RelayInvite.parse(inviteUri) }.getOrElse {
+                        return@withContext Result.Error("O relay retornou um convite inválido ou expirado.")
+                    }
+                    val expectedHost = runCatching { URI(url).host }.getOrNull()
+                    val inviteHost = runCatching { URI(invite.relayUrl).host }.getOrNull()
+                    if (expectedHost.isNullOrBlank() || inviteHost != expectedHost) {
+                        return@withContext Result.Error("O convite recebido não corresponde ao relay configurado.")
+                    }
+                    val canonicalInvite = invite.toUri()
+                    rememberRelayInvite(canonicalInvite)
+                    onRelayInviteUpdated(canonicalInvite)
+                    Result.Success(RelayPairingResult(accessToken, canonicalInvite))
+                }
+            } catch (_: Exception) {
+                Result.Error("N\u00e3o foi poss\u00edvel concluir o pareamento. Se o c\u00f3digo j\u00e1 foi consumido, gere um novo no Gateway.", isNetworkError = true)
+            }
+        }
+
     /** Exchanges a one-time six-digit Gateway code directly over the HTTPS bridge. */
     override suspend fun pairDirect(baseUrl: String, pairingCode: String): Result<String> =
         withContext(Dispatchers.IO) {
@@ -718,6 +781,8 @@ class TermaiApi(
                 "invalid_pairing_code", "pairing_code_invalid", "pairing_code_expired",
                 "expired_pairing_code", "invalid_token", "expired_token", "token_invalid",
                 "insufficient_scope", "scope_insufficient", "host_not_trusted", "invalid_host",
+                "gateway_offline", "multiple_gateways_online", "pairing_timeout", "pairing_rate_limited",
+                "connector_upgrade_required",
             )
             val errorCode = payload?.code?.takeIf { it in recognizedCodes }
                 ?: messageCode?.takeIf { it in recognizedCodes }
@@ -739,6 +804,16 @@ class TermaiApi(
                     "Token do dispositivo inválido ou expirado. Faça o pareamento novamente."
                 "insufficient_scope", "scope_insufficient" ->
                     "O dispositivo não tem permissão para esta operação."
+                "gateway_offline" ->
+                    "Nenhum Gateway está conectado ao relay. Verifique o conector e tente novamente."
+                "multiple_gateways_online" ->
+                    "Há mais de um Gateway conectado ao relay. Deixe ativo somente o Gateway desejado."
+                "pairing_timeout" ->
+                    "O Gateway não respondeu a tempo. Confira o conector e tente novamente."
+                "pairing_rate_limited" ->
+                    "Muitas tentativas de pareamento. Aguarde um minuto e tente novamente."
+                "connector_upgrade_required" ->
+                    "O conector relay está desatualizado. Atualize o conector na VPS e tente novamente."
                 else -> genericHttpError(code)
             }
         }
@@ -795,6 +870,15 @@ class TermaiApi(
         }
 
         fun isPairingCode(value: String): Boolean = value.matches(Regex("^[0-9]{6}$"))
+
+        fun isRelayEndpoint(raw: String): Boolean {
+            val normalized = normalizeBaseUrl(raw) ?: return false
+            val uri = runCatching { URI(normalized) }.getOrNull() ?: return false
+            val host = uri.host?.lowercase().orEmpty()
+            return uri.scheme == "https" && host.endsWith(".workers.dev") &&
+                uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+                (uri.rawPath.isNullOrBlank() || uri.rawPath == "/")
+        }
 
         fun normalizeBaseUrl(raw: String): String? {
             val trimmed = raw.trim()

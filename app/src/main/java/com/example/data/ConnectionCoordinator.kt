@@ -3,6 +3,7 @@ package com.example.data
 interface GatewayConnectionApi {
     suspend fun pairDirect(baseUrl: String, pairingCode: String): TermaiApi.Result<String>
     suspend fun pairViaRelay(inviteUri: String, pairingCode: String): TermaiApi.Result<TermaiApi.RelayPairingResult>
+    suspend fun pairViaRelayCode(relayBaseUrl: String, pairingCode: String): TermaiApi.Result<TermaiApi.RelayPairingResult>
     suspend fun health(baseUrl: String, token: String): TermaiApi.Result<TermaiApi.HealthResponse>
 }
 
@@ -37,10 +38,21 @@ internal class ConnectionCoordinator(
             null
         }
         val isRelayInvite = serverUrl.startsWith("termai://pair?")
-        val isDirectPairingCode = !isRelayInvite && TermaiApi.isPairingCode(credential)
+        val isRelayCodeEndpoint = TermaiApi.isRelayEndpoint(serverUrl) && TermaiApi.isPairingCode(credential)
+        val isDirectPairingCode = !isRelayInvite && !isRelayCodeEndpoint && TermaiApi.isPairingCode(credential)
 
         if (isRelayInvite) {
             when (val pairing = api.pairViaRelay(serverUrl, credential)) {
+                is TermaiApi.Result.Error ->
+                    return ConnectionAttempt.Failed(effectiveUrl, effectiveToken, pairing.message)
+                is TermaiApi.Result.Success -> {
+                    effectiveUrl = "relay://saved"
+                    effectiveToken = pairing.data.accessToken
+                    relayInviteToPersist = pairing.data.updatedInviteUri
+                }
+            }
+        } else if (isRelayCodeEndpoint) {
+            when (val pairing = api.pairViaRelayCode(serverUrl, credential)) {
                 is TermaiApi.Result.Error ->
                     return ConnectionAttempt.Failed(effectiveUrl, effectiveToken, pairing.message)
                 is TermaiApi.Result.Success -> {

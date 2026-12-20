@@ -1,6 +1,16 @@
 package com.example
 
 import com.example.data.TermaiApi
+import com.example.data.RelayInvite
+import java.security.MessageDigest
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
 import com.example.data.ToolIconType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -26,6 +36,121 @@ class TermaiApiTest {
         assertFalse(TermaiApi.isPairingCode("12345"))
         assertFalse(TermaiApi.isPairingCode("1234567"))
         assertFalse(TermaiApi.isPairingCode("12a456"))
+    }
+
+    @Test
+    fun relayEndpointRecognizesHttpsWorkersHostOnly() {
+        assertTrue(TermaiApi.isRelayEndpoint("https://termai-relay.fariassamuel0000.workers.dev"))
+        assertTrue(TermaiApi.isRelayEndpoint("https://custom-relay.workers.dev/"))
+        assertFalse(TermaiApi.isRelayEndpoint("http://termai-relay.fariassamuel0000.workers.dev"))
+        assertFalse(TermaiApi.isRelayEndpoint("https://gateway.example"))
+        assertFalse(TermaiApi.isRelayEndpoint("https://relay.example/workers.dev"))
+    }
+
+    @Test
+    fun relayCodeExchangePostsOnlyCodeAndValidatesReturnedInviteHost() = runBlocking {
+        val baseUrl = "https://termai-relay.fariassamuel0000.workers.dev"
+        val inviteUri = validInvite(baseUrl)
+        var updatedInvite: String? = null
+        var requestCount = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requestCount += 1
+            val request = chain.request()
+            assertEquals("POST", request.method)
+            assertEquals("$baseUrl/v1/pair", request.url.toString())
+            val buffer = Buffer()
+            request.body!!.writeTo(buffer)
+            assertEquals("012345", JSONObject(buffer.readUtf8()).getString("code"))
+            Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(JSONObject()
+                    .put("accessToken", "a".repeat(64))
+                    .put("inviteUri", inviteUri)
+                    .toString()
+                    .toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val api = TermaiApi(client = client, onRelayInviteUpdated = { updatedInvite = it })
+
+        val result = api.pairViaRelayCode(baseUrl, "012345")
+
+        assertTrue(result is TermaiApi.Result.Success)
+        result as TermaiApi.Result.Success
+        assertEquals("a".repeat(64), result.data.accessToken)
+        assertEquals(inviteUri, result.data.updatedInviteUri)
+        assertEquals(inviteUri, updatedInvite)
+        assertEquals(1, requestCount)
+    }
+
+    @Test
+    fun relayCodeExchangeDoesNotFollowRedirectsThatCouldLeakCode() = runBlocking {
+        var requestCount = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requestCount += 1
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(302)
+                .message("Found")
+                .header("Location", "https://attacker.example/v1/pair")
+                .body("redirect".toResponseBody("text/plain".toMediaType()))
+                .build()
+        }.build()
+        val api = TermaiApi(client = client)
+
+        val result = api.pairViaRelayCode(
+            "https://termai-relay.fariassamuel0000.workers.dev",
+            "012345",
+        )
+
+        assertTrue(result is TermaiApi.Result.Error)
+        assertEquals(302, (result as TermaiApi.Result.Error).httpCode)
+        assertEquals(1, requestCount)
+    }
+
+    @Test
+    fun relayCodeExchangeRejectsInviteFromDifferentRelayHost() = runBlocking {
+        val inviteUri = validInvite("https://attacker.example")
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(JSONObject()
+                    .put("accessToken", "a".repeat(64))
+                    .put("inviteUri", inviteUri)
+                    .toString()
+                    .toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val api = TermaiApi(client = client)
+
+        val result = api.pairViaRelayCode(
+            "https://termai-relay.fariassamuel0000.workers.dev",
+            "012345",
+        )
+
+        assertTrue(result is TermaiApi.Result.Error)
+        assertTrue((result as TermaiApi.Result.Error).message.contains("não corresponde"))
+    }
+
+    private fun validInvite(relayBaseUrl: String): String {
+        val key = ByteArray(32) { it.toByte() }
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(key)
+            .joinToString("") { "%02x".format(it) }
+        return RelayInvite(
+            relayUrl = relayBaseUrl.replaceFirst("https://", "wss://") + "/v1/connect",
+            gatewayId = "gw_test_12345678",
+            gatewayPublicKey = key,
+            fingerprint = fingerprint,
+            grant = "A".repeat(43),
+            expiresAt = System.currentTimeMillis() + 60_000,
+        ).toUri()
     }
 
     @Test
