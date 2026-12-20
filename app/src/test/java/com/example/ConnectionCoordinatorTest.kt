@@ -116,6 +116,48 @@ class ConnectionCoordinatorTest {
     }
 
     @Test
+    fun relayCodePairingNeedsNoQrAndRestoresInviteAndBearerAfterProcessRecreation() = runBlocking {
+        val durablePreferences = mutableMapOf<String, String>()
+        val updatedInvite = "termai://pair?invite=from-code"
+        val api = FakeGatewayApi(
+            relayCodePairingResult = TermaiApi.RelayPairingResult(
+                accessToken = "relay-code-bearer",
+                updatedInviteUri = updatedInvite,
+            ),
+        )
+        val firstStorage = FakeTokenStorage(durablePreferences)
+        val firstCoordinator = ConnectionCoordinator(api, firstStorage)
+
+        val first = firstCoordinator.connect(
+            "https://termai-relay.fariassamuel0000.workers.dev",
+            "012345",
+        )
+
+        assertTrue(first is ConnectionAttempt.Failed)
+        first as ConnectionAttempt.Failed
+        assertEquals("relay://saved", first.serverUrl)
+        assertEquals("relay-code-bearer", first.accessToken)
+        assertEquals("relay://saved", firstStorage.readServerUrl())
+        assertEquals("relay-code-bearer", firstStorage.readToken())
+        assertEquals(updatedInvite, firstStorage.readRelayInvite())
+        assertEquals(1, api.relayCodePairCalls)
+        assertEquals(0, api.relayPairCalls)
+        assertEquals(0, api.pairCalls)
+
+        val restored = FakeTokenStorage(durablePreferences)
+        val retry = ConnectionCoordinator(api, restored).connect(
+            restored.readServerUrl(),
+            restored.readToken(),
+        )
+        assertTrue(retry is ConnectionAttempt.Connected)
+        retry as ConnectionAttempt.Connected
+        assertEquals("relay://saved", retry.serverUrl)
+        assertEquals("relay-code-bearer", retry.accessToken)
+        assertEquals(1, api.relayCodePairCalls)
+        assertEquals(updatedInvite, restored.readRelayInvite())
+    }
+
+    @Test
     fun relayPairingRestoresUrlBearerAndRotatedInviteTogetherAfterProcessRecreation() = runBlocking {
         val durablePreferences = mutableMapOf<String, String>()
         val updatedInvite = "termai://pair?invite=rotated"
@@ -321,11 +363,13 @@ class ConnectionCoordinatorTest {
 
     private class FakeGatewayApi(
         private val relayPairingResult: TermaiApi.RelayPairingResult? = null,
+        private val relayCodePairingResult: TermaiApi.RelayPairingResult? = null,
         private val healthStarted: CompletableDeferred<Unit>? = null,
         private val allowHealthToFinish: CompletableDeferred<Unit>? = null,
     ) : GatewayConnectionApi {
         var pairCalls = 0
         var relayPairCalls = 0
+        var relayCodePairCalls = 0
         val healthUrls = mutableListOf<String>()
         val healthTokens = mutableListOf<String>()
 
@@ -344,6 +388,17 @@ class ConnectionCoordinatorTest {
             relayPairCalls += 1
             return relayPairingResult?.let { TermaiApi.Result.Success(it) }
                 ?: TermaiApi.Result.Error("Relay pairing is not used in this test")
+        }
+
+        override suspend fun pairViaRelayCode(
+            relayBaseUrl: String,
+            pairingCode: String,
+        ): TermaiApi.Result<TermaiApi.RelayPairingResult> {
+            relayCodePairCalls += 1
+            assertEquals("https://termai-relay.fariassamuel0000.workers.dev", relayBaseUrl)
+            assertEquals("012345", pairingCode)
+            return relayCodePairingResult?.let { TermaiApi.Result.Success(it) }
+                ?: TermaiApi.Result.Error("Relay code pairing is not used in this test")
         }
 
         override suspend fun health(

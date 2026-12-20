@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.ConnectionState
+import com.example.data.TermaiApi
 import com.example.ui.components.TermAiBrandBadge
 import com.example.ui.components.TermAiCardContainer
 import com.example.ui.components.TermAiIcons
@@ -74,6 +75,8 @@ fun ConnectionScreen(
     modifier: Modifier = Modifier,
 ) {
     var showToken by rememberSaveable { mutableStateOf(false) }
+    val isRelayCodeInput = connection.serverUrl.startsWith("termai://pair?") ||
+        TermaiApi.isRelayEndpoint(connection.serverUrl)
 
     if (canNavigateBack) {
         BackHandler(onBack = onBackClick)
@@ -299,7 +302,8 @@ fun ConnectionScreen(
                     )
                     Text(
                         text = when {
-                            connection.serverUrl.startsWith("termai://pair?") -> "Convite recebido por QR. Informe abaixo o código de seis dígitos exibido no Gateway."
+                            connection.serverUrl.startsWith("termai://pair?") -> "Convite QR opcional. Informe abaixo o código de seis dígitos exibido no Gateway."
+                            TermaiApi.isRelayEndpoint(connection.serverUrl) -> "Digite o código de seis dígitos exibido pelo Gateway. O app localiza o convite pelo relay; não precisa escanear QR."
                             connection.serverUrl == "relay://saved" -> "Convite e credenciais do relay estão salvos com proteção do Android."
                             else -> stringResource(R.string.conn_server_url_hint)
                         },
@@ -310,20 +314,22 @@ fun ConnectionScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = if (connection.serverUrl.startsWith("termai://pair?")) "Código de pareamento (6 dígitos)" else stringResource(R.string.conn_token_label),
+                        text = if (isRelayCodeInput) "Código de pareamento (6 dígitos)" else stringResource(R.string.conn_token_label),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     OutlinedTextField(
                         value = connection.accessToken,
-                        onValueChange = onAccessTokenChange,
+                        onValueChange = { value ->
+                            onAccessTokenChange(if (isRelayCodeInput) value.filter(Char::isDigit).take(6) else value)
+                        },
                         singleLine = true,
                         textStyle = TermAiTheme.monoTypography.monoSm.copy(
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
                         placeholder = {
                             Text(
-                                text = if (connection.serverUrl.startsWith("termai://pair?")) "123456" else stringResource(R.string.conn_token_placeholder),
+                                text = if (isRelayCodeInput) "123456" else stringResource(R.string.conn_token_placeholder),
                                 style = TermAiTheme.monoTypography.monoSm,
                                 color = MaterialTheme.colorScheme.outline,
                             )
@@ -337,29 +343,31 @@ fun ConnectionScreen(
                             )
                         },
                         trailingIcon = {
-                            IconButton(
-                                onClick = { showToken = !showToken },
-                                modifier = Modifier.testTag("toggle_token_visibility_button"),
-                            ) {
-                                Icon(
-                                    imageVector = if (showToken) {
-                                        TermAiIcons.VisibilityOff
-                                    } else {
-                                        TermAiIcons.Visibility
-                                    },
-                                    contentDescription = stringResource(R.string.conn_token_toggle_cd),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                            if (!isRelayCodeInput) {
+                                IconButton(
+                                    onClick = { showToken = !showToken },
+                                    modifier = Modifier.testTag("toggle_token_visibility_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (showToken) {
+                                            TermAiIcons.VisibilityOff
+                                        } else {
+                                            TermAiIcons.Visibility
+                                        },
+                                        contentDescription = stringResource(R.string.conn_token_toggle_cd),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         },
-                        visualTransformation = if (showToken) {
+                        visualTransformation = if (isRelayCodeInput || showToken) {
                             VisualTransformation.None
                         } else {
                             PasswordVisualTransformation()
                         },
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
+                            keyboardType = if (isRelayCodeInput) KeyboardType.NumberPassword else KeyboardType.Password,
                             imeAction = ImeAction.Done,
                         ),
                         keyboardActions = KeyboardActions(
@@ -378,7 +386,11 @@ fun ConnectionScreen(
                             .testTag("access_token_input"),
                     )
                     Text(
-                        text = stringResource(R.string.conn_token_hint),
+                        text = if (isRelayCodeInput) {
+                            "Código de uso único do Gateway. O relay entrega o convite e o token ao app com segurança."
+                        } else {
+                            stringResource(R.string.conn_token_hint)
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
