@@ -2,12 +2,16 @@ package com.example.data
 
 import android.content.Context
 
-class PreferencesStore(context: Context) {
+class PreferencesStore(
+    context: Context,
+    private val secureTokenStore: TokenStorage = SecureTokenStore(context),
+) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val secureTokenStore = SecureTokenStore(context)
 
     var serverUrl: String
-        get() = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL).orEmpty().ifBlank { DEFAULT_SERVER_URL }
+        get() = secureTokenStore.readServerUrl().ifBlank {
+            prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL).orEmpty().ifBlank { DEFAULT_SERVER_URL }
+        }
         set(value) {
             prefs.edit().putString(KEY_SERVER_URL, value.trim()).apply()
         }
@@ -15,14 +19,23 @@ class PreferencesStore(context: Context) {
     var accessToken: String
         get() = secureTokenStore.readToken()
         set(value) {
-            secureTokenStore.saveToken(value)
+            saveAccessToken(value)
         }
+
+    fun saveAccessToken(token: String): Boolean = secureTokenStore.saveToken(token)
 
     var hasConnectedOnce: Boolean
         get() = prefs.getBoolean(KEY_HAS_CONNECTED, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_HAS_CONNECTED, value).apply()
+            setConnectionValidated(value)
         }
+
+    /**
+     * Commits the validation marker synchronously so a process death cannot restore
+     * a previous Gateway as connected while a different Gateway is being tested.
+     */
+    fun setConnectionValidated(validated: Boolean): Boolean =
+        prefs.edit().putBoolean(KEY_HAS_CONNECTED, validated).commit()
 
     var bridgeVersion: String
         get() = prefs.getString(KEY_BRIDGE_VERSION, "") ?: ""

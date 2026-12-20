@@ -8,7 +8,10 @@ import com.example.data.AppRoute
 import com.example.data.ApprovalStatus
 import com.example.data.ChatItem
 import com.example.data.ChatSession
+import com.example.data.ConnectionAttempt
+import com.example.data.ConnectionCoordinator
 import com.example.data.ConnectionState
+import com.example.data.ConnectionValidationState
 import com.example.data.FontSizeOption
 import com.example.data.LocalCacheDb
 import com.example.data.MainTab
@@ -20,6 +23,8 @@ import com.example.data.SettingsState
 import com.example.data.TermAiUiState
 import com.example.data.TermaiApi
 import com.example.data.TermaiNotifications
+import com.example.data.connectedToGateway
+import com.example.data.restoreSavedConnection
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,12 +39,16 @@ import kotlinx.coroutines.launch
 import okhttp3.Call
 
 class TermAiViewModel(application: Application) : AndroidViewModel(application) {
-    private val prefs = PreferencesStore(application)
     private val secureTokens = SecureTokenStore(application)
+    private val prefs = PreferencesStore(application, secureTokens)
     private val cacheDb = LocalCacheDb(application)
     private val api = TermaiApi(
         initialRelayInviteUri = secureTokens.readRelayInvite().ifBlank { null },
-        onRelayInviteUpdated = { secureTokens.saveRelayInvite(it) },
+    )
+    private val connectionCoordinator = ConnectionCoordinator(api, secureTokens)
+    private val connectionValidation = ConnectionValidationState(
+        isValidated = { prefs.hasConnectedOnce },
+        persistValidation = prefs::setConnectionValidated,
     )
 
     private val streamingJobs = mutableMapOf<String, Job>()
@@ -51,37 +60,33 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         val savedRelayInvite = secureTokens.readRelayInvite()
-        val savedUrl = if (savedRelayInvite.isNotBlank()) "relay://saved" else prefs.serverUrl
+        val savedUrl = secureTokens.readServerUrl().ifBlank {
+            if (savedRelayInvite.isNotBlank()) "relay://saved" else prefs.serverUrl
+        }
         val savedToken = if (savedRelayInvite.isNotBlank()) secureTokens.readToken() else prefs.accessToken
-        val hasSavedConnection = prefs.hasConnectedOnce && savedUrl.isNotBlank() && savedToken.isNotBlank()
         val cachedSessions = runCatching { cacheDb.loadSessions() }.getOrDefault(emptyList())
         val cachedModels = runCatching { cacheDb.loadModels() }.getOrDefault(emptyList())
         val cacheBytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
 
-        _uiState = MutableStateFlow(
-            TermAiUiState(
-                route = if (hasSavedConnection) AppRoute.MainShell else AppRoute.Connection(fromSettings = false),
-                connection = ConnectionState(
-                    serverUrl = savedUrl,
-                    accessToken = savedToken,
-                    isConnected = hasSavedConnection,
-                    latencyMs = prefs.lastLatencyMs,
-                    termaiVersion = prefs.bridgeVersion,
-                ),
-                settings = SettingsState(
-                    isDarkTheme = prefs.isDarkTheme,
-                    fontSize = prefs.fontSize,
-                    cacheSizeBytes = cacheBytes,
-                    lastTestLatencyMs = prefs.lastLatencyMs,
-                    notificationsEnabled = prefs.notificationsEnabled,
-                ),
-                sessions = cachedSessions,
-                models = cachedModels,
-            )
-        )
+        val initialState = TermAiUiState(
+            connection = ConnectionState(
+                latencyMs = prefs.lastLatencyMs,
+                termaiVersion = prefs.bridgeVersion,
+            ),
+            settings = SettingsState(
+                isDarkTheme = prefs.isDarkTheme,
+                fontSize = prefs.fontSize,
+                cacheSizeBytes = cacheBytes,
+                lastTestLatencyMs = prefs.lastLatencyMs,
+                notificationsEnabled = prefs.notificationsEnabled,
+            ),
+            sessions = cachedSessions,
+            models = cachedModels,
+        ).restoreSavedConnection(savedUrl, savedToken, connectionValidation)
+        _uiState = MutableStateFlow(initialState)
         uiState = _uiState.asStateFlow()
 
-        if (hasSavedConnection) {
+        if (initialState.connection.isConnected) {
             refreshSessions()
             loadModels()
         }
@@ -139,6 +144,22 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        // A previously validated Gateway must not authenticate a newly persisted URL/token.
+        // Commit the invalidation before starting any network work so process recreation
+        // after a failed probe returns to the connection screen.
+        if (!connectionValidation.invalidateBeforeAttempt()) {
+            _uiState.update {
+                it.copy(
+                    connection = it.connection.copy(
+                        isTesting = false,
+                        isConnected = false,
+                        errorMessage = "Não foi possível atualizar o estado da conexão. Tente novamente.",
+                    )
+                )
+            }
+            return
+        }
+
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -150,76 +171,59 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 )
             }
-            var effectiveUrl = url
-            var effectiveToken = token
-            if (isRelayInvite) {
-                when (val pairing = api.pairViaRelay(url, token)) {
-                    is TermaiApi.Result.Error -> {
-                        _uiState.update {
-                            it.copy(connection = it.connection.copy(isTesting = false, isConnected = false, errorMessage = pairing.message))
-                        }
-                        return@launch
-                    }
-                    is TermaiApi.Result.Success -> {
-                        effectiveUrl = "relay://saved"
-                        effectiveToken = pairing.data.accessToken
-                        secureTokens.saveRelayInvite(pairing.data.updatedInviteUri)
-                    }
-                }
-            } else if (isDirectPairingCode) {
-                when (val pairing = api.pairDirect(url, token)) {
-                    is TermaiApi.Result.Error -> {
-                        _uiState.update {
-                            it.copy(connection = it.connection.copy(isTesting = false, isConnected = false, errorMessage = pairing.message))
-                        }
-                        return@launch
-                    }
-                    is TermaiApi.Result.Success -> effectiveToken = pairing.data
-                }
-            }
-            when (val res = api.health(effectiveUrl, effectiveToken)) {
-                is TermaiApi.Result.Success -> {
-                    prefs.serverUrl = effectiveUrl
-                    prefs.accessToken = effectiveToken
-                    if (!isRelayInvite) secureTokens.clearRelayInvite()
-                    prefs.hasConnectedOnce = true
-                    prefs.bridgeVersion = res.data.termaiVersion
-                    prefs.lastLatencyMs = res.data.latencyMs
-
-                    _uiState.update {
-                        it.copy(
-                            connection = it.connection.copy(
-                                serverUrl = effectiveUrl,
-                                accessToken = effectiveToken,
-                                isTesting = false,
-                                isConnected = true,
-                                latencyMs = res.data.latencyMs,
-                                termaiVersion = res.data.termaiVersion,
-                                errorMessage = null,
-                            ),
-                            settings = it.settings.copy(
-                                lastTestLatencyMs = res.data.latencyMs,
-                                testStatusMessage = "Conectado · ${res.data.latencyMs} ms",
-                            ),
-                            isOffline = false,
-                            offlineBannerMessage = null,
-                            route = AppRoute.MainShell,
-                            selectedTab = MainTab.CONVERSATIONS,
+            when (val attempt = connectionCoordinator.connect(url, token) { effectiveUrl, effectiveToken ->
+                _uiState.update {
+                    it.copy(
+                        connection = it.connection.copy(
+                            serverUrl = effectiveUrl,
+                            accessToken = effectiveToken,
+                            isTesting = true,
+                            isConnected = false,
+                            errorMessage = null,
                         )
-                    }
-                    refreshSessions()
-                    loadModels()
+                    )
                 }
-                is TermaiApi.Result.Error -> {
+            }) {
+                is ConnectionAttempt.Failed -> {
                     _uiState.update {
                         it.copy(
                             connection = it.connection.copy(
+                                serverUrl = attempt.serverUrl,
+                                accessToken = attempt.accessToken,
                                 isTesting = false,
                                 isConnected = false,
-                                errorMessage = res.message,
+                                errorMessage = attempt.message,
                             )
                         )
                     }
+                    return@launch
+                }
+                is ConnectionAttempt.Connected -> {
+                    val effectiveUrl = attempt.serverUrl
+                    val effectiveToken = attempt.accessToken
+                    val health = attempt.health
+                    prefs.serverUrl = effectiveUrl
+                    if (effectiveUrl != "relay://saved") secureTokens.clearRelayInvite()
+                    if (!connectionValidation.markValidated()) {
+                        _uiState.update {
+                            it.copy(
+                                connection = it.connection.copy(
+                                    serverUrl = effectiveUrl,
+                                    accessToken = effectiveToken,
+                                    isTesting = false,
+                                    isConnected = false,
+                                    errorMessage = "Conexão validada, mas não foi possível salvar o estado. Tente testar novamente.",
+                                )
+                            )
+                        }
+                        return@launch
+                    }
+                    prefs.bridgeVersion = health.termaiVersion
+                    prefs.lastLatencyMs = health.latencyMs
+
+                    _uiState.update { it.connectedToGateway(effectiveUrl, effectiveToken, health) }
+                    refreshSessions()
+                    loadModels()
                 }
             }
         }
