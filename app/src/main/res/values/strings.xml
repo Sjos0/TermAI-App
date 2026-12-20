@@ -22,7 +22,7 @@
     <string name="conn_credentials_title">Credenciais da ponte</string>
     <string name="conn_credentials_desc">Use a URL da ponte e o código de seis dígitos exibido pelo Gateway. O app troca o código por um token protegido no aparelho.</string>
     <string name="conn_server_url_label">URL da ponte</string>
-    <string name="conn_server_url_placeholder">https://termai-remote.nyc.viaduct.sh</string>
+    <string name="conn_server_url_placeholder">https://termai-gateway-sjos0-live.sg.viaduct.sh</string>
     <string name="conn_server_url_hint">Endereço HTTPS da ponte TermAI (já configurado por padrão)</string>
     <string name="conn_token_label">Código de pareamento (6 dígitos) ou token Bearer</string>
     <string name="conn_token_placeholder">123456</string>
