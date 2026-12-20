@@ -7,7 +7,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class TermaiApiTest {
     @Test
     fun `normalizeBaseUrl accepts http and https and strips trailing slash`() {
@@ -23,6 +26,97 @@ class TermaiApiTest {
         assertFalse(TermaiApi.isPairingCode("12345"))
         assertFalse(TermaiApi.isPairingCode("1234567"))
         assertFalse(TermaiApi.isPairingCode("12a456"))
+    }
+
+    @Test
+    fun `maps structured pairing errors without exposing remote text`() {
+        val body = """{"error":{"code":"invalid_pairing_code","message":"code 123456 was rejected"}}"""
+        val message = TermaiApi.mapHttpError(401, body)
+        assertEquals(
+            "Código de pareamento inválido ou expirado. Confira os seis dígitos e tente novamente.",
+            message,
+        )
+        assertFalse(message.contains("123456"))
+        assertFalse(message.contains("rejected"))
+    }
+
+    @Test
+    fun mapsRecognizedMessageWhenCodeIsAbsent() {
+        assertEquals(
+            "Código de pareamento inválido ou expirado. Confira os seis dígitos e tente novamente.",
+            TermaiApi.mapHttpError(401, """{"error":{"message":"invalid pairing code"}}"""),
+        )
+    }
+
+    @Test
+    fun `maps string error format for pairing code`() {
+        assertEquals(
+            "Código de pareamento inválido ou expirado. Confira os seis dígitos e tente novamente.",
+            TermaiApi.mapHttpError(401, """{"error":"invalid_pairing_code"}"""),
+        )
+    }
+
+    @Test
+    fun `maps known authentication and scope errors`() {
+        assertEquals(
+            "Token do dispositivo inválido ou expirado. Faça o pareamento novamente.",
+            TermaiApi.mapHttpError(401, """{"error":{"code":"invalid_token"}}"""),
+        )
+        assertEquals(
+            "O dispositivo não tem permissão para esta operação.",
+            TermaiApi.mapHttpError(403, """{"error":{"code":"insufficient_scope"}}"""),
+        )
+    }
+
+    @Test
+    fun `classifies an untrusted host response without displaying host text`() {
+        val body = """{"error":"Host 'portal.internal' is not trusted."}"""
+        val message = TermaiApi.mapHttpError(400, body)
+        assertEquals(
+            "A resposta veio de um serviço diferente do Gateway TermAI. Verifique o endereço público da ponte.",
+            message,
+        )
+        assertFalse(message.contains("portal.internal"))
+        assertFalse(message.contains("not trusted"))
+    }
+
+    @Test
+    fun `classifies portal signature header without exposing header value`() {
+        val message = TermaiApi.mapHttpError(
+            400,
+            """{"error":"upstream rejected request"}""",
+            "g1-portal-private-release",
+        )
+        assertTrue(message.contains("serviço diferente"))
+        assertFalse(message.contains("g1-portal-private-release"))
+    }
+
+    @Test
+    fun `unexpected html malformed and empty bodies use status fallback`() {
+        val html = "<html><body>Host 'private.example' is not trusted</body></html>"
+        assertEquals("Falha na ponte (HTTP 400).", TermaiApi.mapHttpError(400, html))
+        assertEquals("Falha na ponte (HTTP 400).", TermaiApi.mapHttpError(400, "{malformed"))
+        assertEquals("Falha na ponte (HTTP 400).", TermaiApi.mapHttpError(400, ""))
+        assertEquals("Falha na ponte (HTTP 400).", TermaiApi.mapHttpError(400, null))
+    }
+
+    @Test
+    fun `unknown codes and oversized bodies never expose remote content`() {
+        val secret = "bearer-secret-should-never-be-shown"
+        val body = """{"error":{"code":"unknown_remote_error","message":"$secret"}}"""
+        val message = TermaiApi.mapHttpError(401, body)
+        assertEquals("A ponte recusou a solicitação (HTTP 401).", message)
+        assertFalse(message.contains(secret))
+
+        val oversized = """{"error":{"code":"invalid_pairing_code","message":"${"x".repeat(5000)}"}}"""
+        assertEquals("Falha na ponte (HTTP 400).", TermaiApi.mapHttpError(400, oversized))
+    }
+
+    @Test
+    fun `generic status mappings remain available`() {
+        assertEquals("Rota não encontrada na ponte (HTTP 404). Verifique a URL.", TermaiApi.mapHttpError(404))
+        assertEquals("Muitas requisições em sequência (HTTP 429). Aguarde alguns segundos.", TermaiApi.mapHttpError(429))
+        assertEquals("Erro interno na ponte do TermAI (HTTP 503).", TermaiApi.mapHttpError(503))
     }
 
     @Test

@@ -17,6 +17,7 @@ import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Callback
 import okio.Buffer
@@ -271,7 +272,7 @@ class TermaiApi(
             call.execute().use { response ->
                 if (!response.isSuccessful) {
                     val code = response.code
-                    onEvent(StreamEvent.Error(mapHttpError(code, response.message)))
+                    onEvent(StreamEvent.Error(mapHttpError(code)))
                     return call
                 }
 
@@ -468,7 +469,7 @@ class TermaiApi(
             val response = transport.request(method, path, body, token)
             val status = response.optInt("status", 502)
             if (status !in 200..299) {
-                Result.Error(mapHttpError(status, ""), httpCode = status)
+                Result.Error(mapHttpError(status, response.optString("body", "")), httpCode = status)
             } else {
                 Result.Success(response.optString("body", "{}"))
             }
@@ -582,6 +583,20 @@ class TermaiApi(
         }
     }
 
+    private fun readLimitedHttpErrorBody(body: ResponseBody?): String {
+        if (body == null) return ""
+        return runCatching {
+            if (body.contentLength() > MAX_HTTP_ERROR_BODY_BYTES.toLong()) return ""
+            val source = body.source()
+            source.request(MAX_HTTP_ERROR_BODY_BYTES.toLong() + 1L)
+            if (source.buffer.size > MAX_HTTP_ERROR_BODY_BYTES.toLong()) {
+                ""
+            } else {
+                source.buffer.clone().readUtf8()
+            }
+        }.getOrDefault("")
+    }
+
     private inline fun <T> executeJson(
         request: Request,
         parser: (String) -> Result<T>,
@@ -616,7 +631,7 @@ class TermaiApi(
                 }
                 val status = response.optInt("status", 502)
                 if (status !in 200..299) {
-                    Result.Error(mapHttpError(status, ""), isNetworkError = false, httpCode = status)
+                    Result.Error(mapHttpError(status, response.optString("body", "")), isNetworkError = false, httpCode = status)
                 } else {
                     parser(response.optString("body", "{}"))
                 }
@@ -631,14 +646,15 @@ class TermaiApi(
 
         return try {
             client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
+                    val errorBody = readLimitedHttpErrorBody(response.body)
                     return Result.Error(
-                        message = mapHttpError(response.code, response.message),
+                        message = mapHttpError(response.code, errorBody, response.header("X-Dance-Release")),
                         isNetworkError = false,
                         httpCode = response.code,
                     )
                 }
+                val body = response.body?.string().orEmpty()
                 parser(body)
             }
         } catch (e: IOException) {
@@ -664,14 +680,6 @@ class TermaiApi(
     private fun invalidUrlError(): Result.Error =
         Result.Error("Endereço da ponte inválido. Use http:// ou https://.")
 
-    private fun mapHttpError(code: Int, reason: String?): String = when (code) {
-        401, 403 -> "Token inválido ou recusado pela ponte (HTTP $code)."
-        404 -> "Rota não encontrada na ponte (HTTP 404). Verifique a URL."
-        429 -> "Muitas requisições em sequência (HTTP 429). Aguarde alguns segundos."
-        in 500..599 -> "Erro interno na ponte do TermAI (HTTP $code)."
-        else -> "Falha na ponte (HTTP $code${reason?.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()})."
-    }
-
     private fun mapNetworkError(error: IOException): String = when (error) {
         is UnknownHostException -> "Servidor não encontrado. Verifique o endereço e a internet."
         is ConnectException -> "Não foi possível conectar à ponte. Confirme se ela está ligada."
@@ -686,6 +694,93 @@ class TermaiApi(
         private const val RELAY_TOKEN_HEADER = "X-Termai-Relay-Token"
         private val relayInviteByGatewayId = ConcurrentHashMap<String, String>()
         private val relayInviteByHost = ConcurrentHashMap<String, String>()
+        private const val MAX_HTTP_ERROR_BODY_BYTES = 4096
+        private const val MAX_HTTP_ERROR_BODY_CHARS = 4096
+        private const val MAX_HTTP_ERROR_MESSAGE_CHARS = 256
+
+        private data class GatewayErrorPayload(
+            val code: String?,
+            val message: String?,
+        )
+
+        /**
+         * Maps only known Gateway error identifiers to user-facing text.
+         * The remote body is untrusted: never display or log it verbatim.
+         */
+        internal fun mapHttpError(
+            code: Int,
+            errorBody: String? = null,
+            danceReleaseHeader: String? = null,
+        ): String {
+            val payload = parseGatewayError(errorBody)
+            val messageCode = normalizeGatewayErrorCode(payload?.message)
+            val recognizedCodes = setOf(
+                "invalid_pairing_code", "pairing_code_invalid", "pairing_code_expired",
+                "expired_pairing_code", "invalid_token", "expired_token", "token_invalid",
+                "insufficient_scope", "scope_insufficient", "host_not_trusted", "invalid_host",
+            )
+            val errorCode = payload?.code?.takeIf { it in recognizedCodes }
+                ?: messageCode?.takeIf { it in recognizedCodes }
+                ?: payload?.code
+                ?: messageCode
+
+            if (!danceReleaseHeader.isNullOrBlank() ||
+                errorCode == "host_not_trusted" ||
+                errorCode == "invalid_host" ||
+                isUntrustedHostMessage(payload?.message)
+            ) {
+                return "A resposta veio de um serviço diferente do Gateway TermAI. Verifique o endereço público da ponte."
+            }
+
+            return when (errorCode) {
+                "invalid_pairing_code", "pairing_code_invalid", "pairing_code_expired", "expired_pairing_code" ->
+                    "Código de pareamento inválido ou expirado. Confira os seis dígitos e tente novamente."
+                "invalid_token", "expired_token", "token_invalid" ->
+                    "Token do dispositivo inválido ou expirado. Faça o pareamento novamente."
+                "insufficient_scope", "scope_insufficient" ->
+                    "O dispositivo não tem permissão para esta operação."
+                else -> genericHttpError(code)
+            }
+        }
+
+        private fun parseGatewayError(body: String?): GatewayErrorPayload? {
+            val raw = body?.takeIf { it.isNotBlank() && it.length <= MAX_HTTP_ERROR_BODY_CHARS } ?: return null
+            val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+            return when (val error = root.opt("error")) {
+                is JSONObject -> GatewayErrorPayload(
+                    code = (error.opt("code") as? String)?.let(::normalizeGatewayErrorCode),
+                    message = (error.opt("message") as? String)?.take(MAX_HTTP_ERROR_MESSAGE_CHARS),
+                )
+                is String -> GatewayErrorPayload(
+                    code = normalizeGatewayErrorCode(error),
+                    message = error.take(MAX_HTTP_ERROR_MESSAGE_CHARS),
+                )
+                else -> null
+            }
+        }
+
+        private fun normalizeGatewayErrorCode(value: String?): String? {
+            return value?.trim()?.lowercase()
+                ?.replace(Regex("[^a-z0-9]+"), "_")
+                ?.trim('_')
+                ?.take(64)
+                ?.takeIf { it.isNotBlank() && it.matches(Regex("^[a-z0-9_]+$")) }
+        }
+
+        private fun isUntrustedHostMessage(value: String?): Boolean {
+            val message = value?.take(MAX_HTTP_ERROR_MESSAGE_CHARS) ?: return false
+            return message.contains("host", ignoreCase = true) &&
+                (message.contains("not trusted", ignoreCase = true) ||
+                    message.contains("not allowed", ignoreCase = true))
+        }
+
+        private fun genericHttpError(code: Int): String = when (code) {
+            401, 403 -> "A ponte recusou a solicitação (HTTP $code)."
+            404 -> "Rota não encontrada na ponte (HTTP 404). Verifique a URL."
+            429 -> "Muitas requisições em sequência (HTTP 429). Aguarde alguns segundos."
+            in 500..599 -> "Erro interno na ponte do TermAI (HTTP $code)."
+            else -> "Falha na ponte (HTTP $code)."
+        }
 
         private fun relayHost(invite: RelayInvite): String = "gw-${invite.fingerprint.take(24)}.relay.invalid"
 
