@@ -44,7 +44,7 @@ class TermAiViewModel(application: Application) : AndroidViewModel(application) 
         initialRelayInviteUri = secureTokens.readRelayInvite().ifBlank { null },
         onRelayInviteUpdated = { secureTokens.saveRelayInvite(it) },
     )
-    private val connectionCoordinator = ConnectionCoordinator(api, prefs, secureTokens)
+    private val connectionCoordinator = ConnectionCoordinator(api, secureTokens)
 
     private val streamingJobs = mutableMapOf<String, Job>()
     private val activeCalls = mutableMapOf<String, Call>()

@@ -22,7 +22,6 @@ internal sealed interface ConnectionAttempt {
 
 internal class ConnectionCoordinator(
     private val api: GatewayConnectionApi,
-    private val prefs: PreferencesStore,
     private val secureTokens: TokenStorage,
 ) {
     suspend fun connect(serverUrl: String, credential: String): ConnectionAttempt {
@@ -55,7 +54,7 @@ internal class ConnectionCoordinator(
             }
         }
 
-        if (!prefs.saveAccessToken(effectiveToken)) {
+        if (!secureTokens.saveToken(effectiveToken)) {
             return ConnectionAttempt.Failed(
                 effectiveUrl,
                 effectiveToken,

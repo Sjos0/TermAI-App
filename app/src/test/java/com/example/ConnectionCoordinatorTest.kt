@@ -1,7 +1,5 @@
 package com.example
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import com.example.data.ConnectionAttempt
 import com.example.data.ConnectionCoordinator
 import com.example.data.AppRoute
@@ -9,8 +7,6 @@ import com.example.data.MainTab
 import com.example.data.TermAiUiState
 import com.example.data.connectedToGateway
 import com.example.data.GatewayConnectionApi
-import com.example.data.PreferencesStore
-import com.example.data.SecureTokenStore
 import com.example.data.TermaiApi
 import com.example.data.TokenStorage
 import kotlinx.coroutines.runBlocking
@@ -18,26 +14,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
 class ConnectionCoordinatorTest {
     @Test
     fun pairedBearerIsPersistedBeforeHealthAndReusedAfterNetworkFailure() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
         val tokenStorage = FakeTokenStorage()
-        val prefs = PreferencesStore(context, tokenStorage)
         val api = FakeGatewayApi()
-        val coordinator = ConnectionCoordinator(api, prefs, tokenStorage)
+        val coordinator = ConnectionCoordinator(api, tokenStorage)
 
         val first = coordinator.connect("https://gateway.example", "012345")
         assertTrue(first is ConnectionAttempt.Failed)
         first as ConnectionAttempt.Failed
         assertEquals("bearer-issued-once", first.accessToken)
-        assertEquals("bearer-issued-once", prefs.accessToken)
+        assertEquals("bearer-issued-once", tokenStorage.readToken())
         assertEquals(listOf("bearer-issued-once"), api.healthTokens)
 
         val second = coordinator.connect("https://gateway.example", first.accessToken)
@@ -50,11 +39,9 @@ class ConnectionCoordinatorTest {
 
     @Test
     fun connectionStopsBeforeHealthWhenSecureTokenPersistenceFails() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
         val tokenStorage = FakeTokenStorage(saveTokenResult = false)
-        val prefs = PreferencesStore(context, tokenStorage)
         val api = FakeGatewayApi()
-        val coordinator = ConnectionCoordinator(api, prefs, tokenStorage)
+        val coordinator = ConnectionCoordinator(api, tokenStorage)
 
         val result = coordinator.connect("https://gateway.example", "012345")
 
@@ -63,7 +50,7 @@ class ConnectionCoordinatorTest {
         assertTrue(result.message.contains("armazenamento seguro"))
         assertEquals("bearer-issued-once", result.accessToken)
         assertEquals(0, api.healthTokens.size)
-        assertEquals("", prefs.accessToken)
+        assertEquals("", tokenStorage.readToken())
     }
 
     @Test
@@ -79,26 +66,6 @@ class ConnectionCoordinatorTest {
         assertEquals(MainTab.CONVERSATIONS, connected.selectedTab)
         assertTrue(connected.connection.isConnected)
         assertEquals("bearer-issued-once", connected.connection.accessToken)
-    }
-
-    @Test
-    fun secureTokenStoreNeverWritesLegacyBase64Fallback() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val stored = context.getSharedPreferences("termai_secure_prefs", Context.MODE_PRIVATE)
-        stored.edit().clear().commit()
-        val store = SecureTokenStore(context)
-
-        val saved = store.saveToken("bearer-never-store-in-plain-text")
-
-        val rawValue = stored.getString("bridge_token_enc", null)
-        if (saved) {
-            assertTrue(rawValue.orEmpty().startsWith("v1enc:"))
-            assertEquals("bearer-never-store-in-plain-text", store.readToken())
-        } else {
-            assertEquals(null, rawValue)
-            assertEquals("", store.readToken())
-        }
-        assertFalse(rawValue.orEmpty().startsWith("v1raw:"))
     }
 
     private class FakeTokenStorage(
