@@ -647,10 +647,17 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                             )
                         }
                         _uiState.update {
-                            it.copy(
-                                isOffline = true,
-                                offlineBannerMessage = event.message,
-                            )
+                            if (event.isNetworkError) {
+                                it.copy(
+                                    isOffline = true,
+                                    offlineBannerMessage = event.message,
+                                )
+                            } else {
+                                it.copy(
+                                    isOffline = false,
+                                    offlineBannerMessage = null,
+                                )
+                            }
                         }
                     }
                 }
@@ -748,7 +755,11 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                             it is ChatItem.ApprovalRequest && it.status == ApprovalStatus.PENDING
                         }
                         s.copy(
-                            status = if (stillPending) SessionStatus.WAITING_APPROVAL else SessionStatus.IDLE,
+                            status = when {
+                                stillPending -> SessionStatus.WAITING_APPROVAL
+                                approved -> SessionStatus.GENERATING
+                                else -> SessionStatus.IDLE
+                            },
                             preview = preview,
                             messages = updated,
                         )
@@ -757,6 +768,10 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                 is TermaiApi.Result.Error -> {
                     updateApproval(sessionId, approvalId) {
                         it.copy(status = ApprovalStatus.ERROR, errorMessage = res.message)
+                    }
+                    if (!res.isNetworkError && (res.httpCode == 404 || res.httpCode == 409)) {
+                        // Sincroniza estado real da conversa quando a aprovação expirou ou já foi decidida
+                        openSession(sessionId)
                     }
                 }
             }

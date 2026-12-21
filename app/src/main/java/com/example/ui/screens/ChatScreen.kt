@@ -432,7 +432,11 @@ fun ChatScreen(
                             onValueChange = onDraftChange,
                             placeholder = {
                                 Text(
-                                    text = stringResource(R.string.chat_input_placeholder),
+                                    text = if (session.status == SessionStatus.WAITING_APPROVAL) {
+                                        "Responda a aprovação acima para enviar..."
+                                    } else {
+                                        stringResource(R.string.chat_input_placeholder)
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.outline,
                                     maxLines = 1,
@@ -457,11 +461,12 @@ fun ChatScreen(
                                 .weight(1f)
                                 .testTag("chat_message_input"),
                         )
+                        val canSend = draftText.isNotBlank() && session.status != SessionStatus.WAITING_APPROVAL
                         Surface(
                             onClick = onSendClick,
-                            enabled = draftText.isNotBlank(),
+                            enabled = canSend,
                             shape = CircleShape,
-                            color = if (draftText.isNotBlank()) {
+                            color = if (canSend) {
                                 TermAiTheme.semanticColors.accent
                             } else {
                                 TermAiTheme.semanticColors.accent.copy(alpha = 0.55f)
@@ -545,7 +550,7 @@ private fun UserMessageBubble(
                 TermAiTheme.semanticColors.onAccent
             }
             Text(
-                text = message.text,
+                text = com.example.data.TermaiApi.stripLeadingTimestamp(message.text),
                 style = MaterialTheme.typography.bodyMedium,
                 color = textColor,
             )
@@ -687,7 +692,7 @@ private fun ApprovalRequestCard(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = request.command,
+                        text = request.command.ifBlank { "Comando não informado pela ponte." },
                         style = TermAiTheme.monoTypography.monoSm,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
