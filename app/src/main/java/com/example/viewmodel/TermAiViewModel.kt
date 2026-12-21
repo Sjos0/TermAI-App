@@ -40,7 +40,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.Call
 
-class TermAiViewModel(application: Application, gatewayConnectionApi: GatewayConnectionApi? = null, tokenStorage: TokenStorage? = null) : AndroidViewModel(application) {
+class TermAiViewModel @JvmOverloads constructor(application: Application, gatewayConnectionApi: GatewayConnectionApi? = null, tokenStorage: TokenStorage? = null) : AndroidViewModel(application) {
     private val secureTokens: TokenStorage = tokenStorage ?: SecureTokenStore(application)
     private val prefs = PreferencesStore(application, secureTokens)
     private val cacheDb = LocalCacheDb(application)
