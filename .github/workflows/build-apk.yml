@@ -137,6 +137,11 @@ jobs:
                       break
 
           if not retained:
+              print("R8 mapping diagnostic: class and member lines containing TermAiViewModel:")
+              with open(sys.argv[1], encoding="utf-8") as mapping:
+                  for line in mapping:
+                      if "TermAiViewModel" in line or (in_target_class and " -> " in line):
+                          print(line.rstrip())
               raise SystemExit(
                   "R8 mapping does not prove "
                   "com.example.viewmodel.TermAiViewModel(Application) constructor retention"
