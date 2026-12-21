@@ -71,7 +71,7 @@ class TermaiApi(
         data class Tool(val name: String, val detail: String) : StreamEvent
         data class Approval(val id: String, val description: String, val command: String) : StreamEvent
         data object Done : StreamEvent
-        data class Error(val message: String) : StreamEvent
+        data class Error(val message: String, val isNetworkError: Boolean = false) : StreamEvent
     }
 
     override suspend fun health(baseUrl: String, token: String): Result<HealthResponse> =
@@ -107,8 +107,8 @@ class TermaiApi(
                         val obj = array.optJSONObject(i) ?: continue
                         val id = obj.optString("id").trim()
                         if (id.isEmpty()) continue
-                        val title = obj.optString("title").ifBlank { "Conversa" }
-                        val preview = obj.optString("preview").ifBlank { "" }
+                        val title = stripMarkdownPreview(obj.optString("title")).ifBlank { "Conversa" }
+                        val preview = stripMarkdownPreview(obj.optString("preview"))
                         val updatedAt = obj.optString("updated_at").ifBlank { "" }
                         add(
                             ChatSession(
@@ -178,13 +178,21 @@ class TermaiApi(
                             )
                         }
                         tool != null && role != "user" -> {
-                            add(
-                                ChatItem.ToolExecution(
-                                    id = "${itemId}_tool",
-                                    iconType = iconForTool(tool),
-                                    commandText = if (content.isNotBlank()) "usou $tool · $content" else "usou $tool",
+                            val cleanTool = cleanToolLabel(tool)
+                            val toolText = when {
+                                cleanTool != null && content.isNotBlank() && role == "tool" -> "usou $cleanTool"
+                                cleanTool != null -> "usou $cleanTool"
+                                else -> null
+                            }
+                            if (toolText != null) {
+                                add(
+                                    ChatItem.ToolExecution(
+                                        id = "${itemId}_tool",
+                                        iconType = iconForTool(cleanTool ?: tool),
+                                        commandText = toolText,
+                                    )
                                 )
-                            )
+                            }
                             if (content.isNotBlank() && role == "assistant") {
                                 add(
                                     ChatItem.AssistantMessage(
@@ -199,7 +207,7 @@ class TermaiApi(
                             add(
                                 ChatItem.UserMessage(
                                     id = itemId,
-                                    text = content,
+                                    text = stripLeadingTimestamp(content),
                                     timestamp = createdAt,
                                     sendState = MessageSendState.SENT,
                                 )
@@ -274,7 +282,10 @@ class TermaiApi(
             call.execute().use { response ->
                 if (!response.isSuccessful) {
                     val code = response.code
-                    onEvent(StreamEvent.Error(mapHttpError(code)))
+                    val errorBody = readLimitedHttpErrorBody(response.body)
+                    val msg = mapHttpError(code, errorBody, response.header("X-Dance-Release"))
+                    AppDiagnostics.log("stream", "HTTP $code: $msg")
+                    onEvent(StreamEvent.Error(msg, isNetworkError = false))
                     return call
                 }
 
@@ -326,7 +337,7 @@ class TermaiApi(
             }
         } catch (e: IOException) {
             if (!call.isCanceled()) {
-                onEvent(StreamEvent.Error(mapNetworkError(e)))
+                onEvent(StreamEvent.Error(mapNetworkError(e), isNetworkError = true))
             }
         }
         return call
@@ -594,57 +605,9 @@ class TermaiApi(
     }
 
     private fun parseSseEvent(eventType: String, rawData: String, onEvent: (StreamEvent) -> Unit) {
-        val type = eventType.lowercase()
-        val json = runCatching { JSONObject(rawData) }.getOrNull()
-
-        when (type) {
-            "token" -> {
-                val text = when {
-                    json != null -> json.optString("text")
-                        .ifEmpty { json.optString("token") }
-                        .ifEmpty { json.optString("content") }
-                    else -> rawData
-                }
-                if (text.isNotEmpty()) onEvent(StreamEvent.Token(text))
-            }
-            "tool" -> {
-                val name = json?.optString("name")
-                    ?.ifBlank { json.optString("tool") }
-                    ?: rawData
-                val detail = json?.optString("detail")
-                    ?.ifBlank { json.optString("command") }
-                    ?.ifBlank { json.optString("output") }
-                    ?: ""
-                if (name.isNotBlank()) onEvent(StreamEvent.Tool(name, detail))
-            }
-            "approval_request" -> {
-                val id = json?.optString("id").orEmpty().ifBlank { "appr_${System.currentTimeMillis()}" }
-                val description = json?.optString("description")
-                    ?.ifBlank { json.optString("message") }
-                    ?.ifBlank { json.optString("title") }
-                    ?: rawData
-                val command = json?.optString("command")
-                    ?.ifBlank { json.optString("action") }
-                    ?: description
-                onEvent(StreamEvent.Approval(id = id, description = description, command = command))
-            }
-            "done" -> onEvent(StreamEvent.Done)
-            "error" -> {
-                val msg = json?.optString("message")
-                    ?.ifBlank { json.optString("error") }
-                    ?: rawData.ifBlank { "Erro durante a resposta do TermAI." }
-                onEvent(StreamEvent.Error(msg))
-            }
-            else -> {
-                if (rawData == "[DONE]") {
-                    onEvent(StreamEvent.Done)
-                } else if (rawData.isNotEmpty()) {
-                    val tokenText = json?.optString("token")?.ifEmpty { json.optString("text") }
-                    if (!tokenText.isNullOrEmpty()) {
-                        onEvent(StreamEvent.Token(tokenText))
-                    }
-                }
-            }
+        val parsed = parseSseEventResult(eventType, rawData)
+        if (parsed != null) {
+            onEvent(parsed)
         }
     }
 
@@ -788,6 +751,9 @@ class TermaiApi(
                 "insufficient_scope", "scope_insufficient", "host_not_trusted", "invalid_host",
                 "gateway_offline", "multiple_gateways_online", "pairing_timeout", "pairing_rate_limited",
                 "connector_upgrade_required",
+                "runtime_busy", "approval_not_found", "approval_already_decided",
+                "approval_expired", "approval_run_inactive", "approval_run_cancelled",
+                "run_not_found",
             )
             val errorCode = payload?.code?.takeIf { it in recognizedCodes }
                 ?: messageCode?.takeIf { it in recognizedCodes }
@@ -819,7 +785,128 @@ class TermaiApi(
                     "Muitas tentativas de pareamento. Aguarde um minuto e tente novamente."
                 "connector_upgrade_required" ->
                     "O conector relay está desatualizado. Atualize o conector na VPS e tente novamente."
+                "runtime_busy" ->
+                    "O agente está ocupado ou aguardando sua aprovação. Responda à aprovação antes de enviar outra mensagem."
+                "approval_not_found" ->
+                    "Esta aprovação não existe mais ou já expirou. Atualizando a conversa..."
+                "approval_already_decided" ->
+                    "Esta aprovação já foi respondida. Atualizando a conversa..."
+                "approval_expired" ->
+                    "O prazo desta aprovação expirou. Atualizando a conversa..."
+                "approval_run_inactive", "approval_run_cancelled" ->
+                    "Esta execução já foi encerrada ou cancelada."
+                "run_not_found" ->
+                    "A execução desta mensagem não está mais ativa."
                 else -> genericHttpError(code)
+            }
+        }
+
+        private val LEADING_TIMESTAMP_REGEX = Regex("""^\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\]\s*""")
+        private val RAW_CALL_UUID_REGEX = Regex("""^call[-_][0-9a-fA-F-]{8,}$""")
+        private val MARKDOWN_HEADER_REGEX = Regex("""^#{1,6}\s+""")
+
+        internal fun stripLeadingTimestamp(text: String): String =
+            LEADING_TIMESTAMP_REGEX.replace(text, "").trimStart()
+
+        internal fun stripMarkdownPreview(text: String): String {
+            if (text.isBlank()) return ""
+            return text
+                .replace(MARKDOWN_HEADER_REGEX, "")
+                .replace("**", "")
+                .replace("__", "")
+                .replace("`", "")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        }
+
+        internal fun cleanToolLabel(rawTool: String?): String? {
+            val trimmed = rawTool?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            if (trimmed.equals("call", ignoreCase = true) || RAW_CALL_UUID_REGEX.matches(trimmed)) {
+                return "ferramenta"
+            }
+            return trimmed
+        }
+
+        internal fun parseSseEventResult(eventType: String, rawData: String): StreamEvent? {
+            val type = eventType.lowercase()
+            val json = runCatching { JSONObject(rawData) }.getOrNull()
+            val payload = json?.optJSONObject("payload")
+
+            return when (type) {
+                "token" -> {
+                    val text = when {
+                        json != null -> json.optString("text")
+                            .ifEmpty { json.optString("token") }
+                            .ifEmpty { json.optString("content") }
+                            .ifEmpty { payload?.optString("text").orEmpty() }
+                            .ifEmpty { payload?.optString("token").orEmpty() }
+                        else -> rawData
+                    }
+                    text.takeIf { it.isNotEmpty() }?.let { StreamEvent.Token(it) }
+                }
+                "tool" -> {
+                    val rawName = payload?.optString("toolName").orEmpty()
+                        .ifBlank { payload?.optString("tool").orEmpty() }
+                        .ifBlank { json?.optString("name").orEmpty() }
+                        .ifBlank { json?.optString("tool").orEmpty() }
+                        .ifBlank { if (json == null) rawData else "" }
+                    val name = cleanToolLabel(rawName) ?: return null
+                    val detail = payload?.optString("command").orEmpty()
+                        .ifBlank { payload?.optString("detail").orEmpty() }
+                        .ifBlank { payload?.optString("output").orEmpty() }
+                        .ifBlank { json?.optString("detail").orEmpty() }
+                        .ifBlank { json?.optString("command").orEmpty() }
+                        .ifBlank { json?.optString("output").orEmpty() }
+                    StreamEvent.Tool(name, detail)
+                }
+                "approval_request" -> {
+                    val id = json?.optString("approval_id").orEmpty()
+                        .ifBlank { payload?.optString("approvalId").orEmpty() }
+                        .ifBlank { payload?.optString("approval_id").orEmpty() }
+                        .ifBlank { json?.optString("id").orEmpty() }
+                        .ifBlank { "appr_${System.currentTimeMillis()}" }
+                    val toolName = payload?.optString("toolName").orEmpty()
+                        .ifBlank { json?.optString("toolName").orEmpty() }
+                        .ifBlank { "Exec" }
+                    val command = payload?.optString("command").orEmpty()
+                        .ifBlank { payload?.optString("action").orEmpty() }
+                        .ifBlank { json?.optString("command").orEmpty() }
+                        .ifBlank { json?.optString("action").orEmpty() }
+                    val failedSub = payload?.optString("failedSub").orEmpty()
+                    val explicitDesc = json?.optString("description").orEmpty()
+                        .ifBlank { json?.optString("message").orEmpty() }
+                        .ifBlank { json?.optString("title").orEmpty() }
+                        .ifBlank { payload?.optString("description").orEmpty() }
+                        .ifBlank { payload?.optString("message").orEmpty() }
+                    val description = explicitDesc.ifBlank {
+                        if (failedSub.isNotBlank()) {
+                            "A ferramenta $toolName pediu permissão para executar ($failedSub)."
+                        } else {
+                            "A ferramenta $toolName pediu permissão para executar este comando."
+                        }
+                    }
+                    val finalCommand = command.ifBlank { explicitDesc }.ifBlank { "Comando não informado pela ponte." }
+                    StreamEvent.Approval(id = id, description = description, command = finalCommand)
+                }
+                "done" -> StreamEvent.Done
+                "error" -> {
+                    val msg = json?.optString("message").orEmpty()
+                        .ifBlank { json?.optString("error").orEmpty() }
+                        .ifBlank { payload?.optString("message").orEmpty() }
+                        .ifBlank { rawData.ifBlank { "Erro durante a resposta do TermAI." } }
+                    StreamEvent.Error(msg, isNetworkError = false)
+                }
+                else -> {
+                    if (rawData == "[DONE]") {
+                        StreamEvent.Done
+                    } else if (rawData.isNotEmpty()) {
+                        val tokenText = json?.optString("token")?.ifEmpty { json.optString("text") }
+                        if (!tokenText.isNullOrEmpty()) StreamEvent.Token(tokenText) else null
+                    } else {
+                        null
+                    }
+                }
             }
         }
 
