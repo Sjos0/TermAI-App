@@ -13,6 +13,7 @@ import com.example.data.ConnectionCoordinator
 import com.example.data.ConnectionState
 import com.example.data.ConnectionValidationState
 import com.example.data.FontSizeOption
+import com.example.data.GatewayConnectionApi
 import com.example.data.LocalCacheDb
 import com.example.data.MainTab
 import com.example.data.MessageSendState
@@ -23,6 +24,7 @@ import com.example.data.SettingsState
 import com.example.data.TermAiUiState
 import com.example.data.TermaiApi
 import com.example.data.TermaiNotifications
+import com.example.data.TokenStorage
 import com.example.data.connectedToGateway
 import com.example.data.restoreSavedConnection
 import java.text.SimpleDateFormat
@@ -38,14 +40,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.Call
 
-class TermAiViewModel(application: Application) : AndroidViewModel(application) {
-    private val secureTokens = SecureTokenStore(application)
+class TermAiViewModel(application: Application, gatewayConnectionApi: GatewayConnectionApi? = null, tokenStorage: TokenStorage? = null) : AndroidViewModel(application) {
+    private val secureTokens: TokenStorage = tokenStorage ?: SecureTokenStore(application)
     private val prefs = PreferencesStore(application, secureTokens)
     private val cacheDb = LocalCacheDb(application)
     private val api = TermaiApi(
         initialRelayInviteUri = secureTokens.readRelayInvite().ifBlank { null },
     )
-    private val connectionCoordinator = ConnectionCoordinator(api, secureTokens)
+    private val connectionCoordinator = ConnectionCoordinator(gatewayConnectionApi ?: api, secureTokens)
     private val connectionValidation = ConnectionValidationState(
         isValidated = { prefs.hasConnectedOnce },
         persistValidation = prefs::setConnectionValidated,
