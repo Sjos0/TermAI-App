@@ -84,7 +84,7 @@ class RelayPairingNavigationUiTest {
         assertEquals(listOf("relay://saved", "relay://saved"), gatewayApi.healthUrls)
         assertEquals(listOf("relay-issued-bearer", "relay-issued-bearer"), gatewayApi.healthTokens)
         assertEquals(MainTab.CONVERSATIONS, viewModel.uiState.value.selectedTab)
-        assertTrue(viewModel.uiState.value.connection.isConnected)
+        assertEquals("relay-issued-bearer", viewModel.uiState.value.connection.accessToken)
         composeRule.onNodeWithTag("conversations_list").assertIsDisplayed()
     }
 }
