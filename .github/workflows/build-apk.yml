@@ -11,15 +11,22 @@ on:
         required: false
         default: main
         type: string
-      publish_release:
-        description: Publish the stable official release using the permanent distribution key
+      validate_release:
+        description: Build, minify, sign, and verify the release APK without publishing
         required: false
         default: false
         type: boolean
+      publish_release:
+        description: Publish the stable official release after release validation succeeds
+        required: false
+        default: false
+        type: boolean
+
 permissions:
-  contents: write
+  contents: read
+
 jobs:
-  build:
+  build-debug:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,47 +45,193 @@ jobs:
       - name: Rename debug APK
         run: |
           APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
+          test -s "$APK"
           cp "$APK" termai-remoto-debug.apk
           ls -lh termai-remoto-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: termai-remoto-debug-apk
           path: termai-remoto-debug.apk
+
+  validate-release:
+    # Same-repository PRs have access to this repository's protected signing secrets.
+    # Fork PRs still run the debug/test job, but cannot receive signing secrets.
+    if: >
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && (inputs.validate_release == true || inputs.publish_release == true))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.ref }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
       - name: Decode permanent release keystore
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
+          set -euo pipefail
           test -n "$ANDROID_KEYSTORE_BASE64"
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release-key.jks
           chmod 600 app/release-key.jks
-      - name: Assemble signed release APK
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+      - name: Assemble signed release APK with R8
         env:
           KEYSTORE_PATH: release-key.jks
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEY_ALIAS: termai-remoto
         run: |
+          set -euo pipefail
           test -n "$STORE_PASSWORD"
           test -n "$KEY_PASSWORD"
           ./gradlew :app:assembleRelease --stacktrace
-      - name: Verify permanent signing certificate
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+      - name: Verify R8 constructor retention and permanent signing certificate
         shell: bash
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
+          MAPPING="app/build/outputs/mapping/release/mapping.txt"
           test -s "$APK"
+          test -s "$MAPPING"
+          grep -F '"armeabi-v7a"' app/build.gradle.kts
+
+          # Confirm that R8's final mapping retains the reflective Application constructor
+          # on TermAiViewModel, rather than merely testing the unminified debug classes.
+          python3 - "$MAPPING" "$ANDROID_HOME/build-tools" "$APK" <<'PY'
+          import re
+          import sys
+
+          target_class = "com.example.viewmodel.TermAiViewModel"
+          class_retained = False
+          mapped_target_class = None
+          constructor_mapping = False
+          with open(sys.argv[1], encoding="utf-8") as mapping:
+              in_target_class = False
+              for line in mapping:
+                  if line and not line[0].isspace():
+                      class_mapping = line.rstrip().split(" -> ", 1)
+                      in_target_class = (
+                          len(class_mapping) == 2
+                          and class_mapping[0].strip() == target_class
+                          and class_mapping[1].endswith(":")
+                      )
+                      if in_target_class:
+                          mapped_target_class = class_mapping[1].removesuffix(":").strip()
+                      class_retained = class_retained or in_target_class
+                      continue
+
+                  if not in_target_class or " -> " not in line:
+                      continue
+
+                  source_member, mapped_member = line.strip().rsplit(" -> ", 1)
+                  source_member = source_member.strip()
+                  signature_matches = re.search(
+                      r"^(?:(?:\d+:\d+:)+)?(?:void\s+)?"
+                      r"(?:<init>|TermAiViewModel)\(android\.app\.Application\)"
+                      r"(?::\d+(?::\d+)?)?$",
+                      source_member,
+                  )
+                  if signature_matches and mapped_member.strip() == "<init>":
+                      constructor_mapping = True
+
+          if not class_retained:
+              raise SystemExit(
+                  "R8 mapping does not retain "
+                  "com.example.viewmodel.TermAiViewModel"
+              )
+
+          # R8 omits unchanged, explicitly-kept members from mapping.txt.
+          # When no constructor mapping row exists, verify the exact JVM
+          # constructor in the final APK DEX as the post-R8 proof.
+          if not constructor_mapping:
+              import subprocess
+              from pathlib import Path
+
+              dexdump_candidates = sorted(Path(sys.argv[2]).glob("*/dexdump"))
+              if not dexdump_candidates:
+                  raise SystemExit("Android SDK dexdump was not found")
+              dexdump = str(dexdump_candidates[-1])
+              import tempfile
+              import zipfile
+
+              # R8 may rename the class; inspect the mapped class name from mapping.txt.
+              class_descriptor = "L" + mapped_target_class.replace(".", "/") + ";"
+              # dexdump aligns columns, so the colon may have multiple preceding spaces.
+              # Parse descriptor records instead of matching one exact header string.
+              descriptor_pattern = re.compile(
+                  r"(?m)^\s*Class descriptor\s*:\s*'([^']+)'\s*$"
+              )
+              dex_dumps = []
+              with zipfile.ZipFile(sys.argv[3]) as apk, tempfile.TemporaryDirectory() as temp_dir:
+                  dex_names = sorted(
+                      name for name in apk.namelist()
+                      if re.fullmatch(r"classes(?:[0-9]+)?\.dex", name)
+                  )
+                  if not dex_names:
+                      raise SystemExit("Final APK contains no DEX files")
+                  for index, dex_name in enumerate(dex_names):
+                      dex_path = Path(temp_dir) / f"classes-{index}.dex"
+                      dex_path.write_bytes(apk.read(dex_name))
+                      result = subprocess.run(
+                          [dexdump, "-d", str(dex_path)],
+                          check=True,
+                          capture_output=True,
+                      )
+                      dex_dumps.append(result.stdout.decode("utf-8", errors="replace"))
+
+              constructor_retained = False
+              class_found = False
+              for dump in dex_dumps:
+                  descriptors = list(descriptor_pattern.finditer(dump))
+                  for index, descriptor in enumerate(descriptors):
+                      if descriptor.group(1) != class_descriptor:
+                          continue
+                      class_found = True
+                      class_end = (
+                          descriptors[index + 1].start()
+                          if index + 1 < len(descriptors)
+                          else len(dump)
+                      )
+                      class_dump = dump[descriptor.start():class_end]
+                      constructor_retained = bool(
+                          re.search(r"name\s*:\s*'<init>'", class_dump)
+                          and re.search(
+                              r"type\s*:\s*'\(Landroid/app/Application;\)V'",
+                              class_dump,
+                          )
+                      )
+                      if constructor_retained:
+                          break
+                  if constructor_retained:
+                      break
+              if not class_found:
+                  observed_descriptors = sorted({
+                      match.group(1)
+                      for dump in dex_dumps
+                      for match in descriptor_pattern.finditer(dump)
+                  })
+                  raise SystemExit(
+                      "R8 mapping retains the class, but no final APK DEX file "
+                      f"contains mapped descriptor {class_descriptor}; "
+                      f"observed {len(observed_descriptors)} class descriptors"
+                  )
+              if not constructor_retained:
+                  raise SystemExit(
+                      "R8 mapping omits the unchanged constructor and final APK DEX "
+                      "does not prove TermAiViewModel(Application) retention"
+                  )
+
+          print(
+              "R8 mapping retains com.example.viewmodel.TermAiViewModel; "
+              "the exact Application constructor is present in the final APK DEX."
+          )
+          PY
+
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
           test -x "$APKSIGNER"
-          if ! APKSIGNER_OUTPUT="$("$APKSIGNER" verify --print-certs "$APK" 2>&1)"; then
-            echo "apksigner verification command failed; raw diagnostic output follows:"
-            printf '%s\n' "$APKSIGNER_OUTPUT"
-            exit 1
-          fi
-          echo "Raw apksigner verify --print-certs output (public certificate metadata only):"
-          printf '%s\n' "$APKSIGNER_OUTPUT"
+          APKSIGNER_OUTPUT="$("$APKSIGNER" verify --print-certs "$APK" 2>&1)"
           CERT_DIGEST="$(printf '%s\n' "$APKSIGNER_OUTPUT" | sed -nE 's/.*SHA-256 digest:[[:space:]]*([[:xdigit:]:]+).*/\1/p' | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
           EXPECTED="74EA096520CB2BEADE74533FD4EF2C00A2AB0744C0E527100C2544F142E867DA"
           echo "Observed release certificate SHA-256: ${CERT_DIGEST:-<empty>}"
@@ -96,15 +249,30 @@ jobs:
           cp "$APK" termai-remoto.apk
           sha256sum termai-remoto.apk
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         with:
-          name: termai-remoto-official-release
+          name: termai-remoto-release-validation-${{ github.sha }}
           path: termai-remoto.apk
+          if-no-files-found: error
+
+  publish-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+    needs: [validate-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: termai-remoto-release-validation-${{ github.sha }}
       - name: Publish stable official release
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          test -s termai-remoto.apk
           VERSION=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -1)
           TAG="v${VERSION}"
           if gh release view "$TAG" >/dev/null 2>&1; then
