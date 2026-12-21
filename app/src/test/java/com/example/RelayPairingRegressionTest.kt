@@ -20,8 +20,12 @@ class RelayPairingRegressionTest {
         val fingerprint = MessageDigest.getInstance("SHA-256")
             .digest(key).joinToString("") { "%02x".format(it) }
 
+        val now = 1_000_000L
         assertThrows(IllegalArgumentException::class.java) {
-            RelayInvite.parse(invite(key, fingerprint, "A".repeat(43), 999L), nowMillis = 1_000L)
+            RelayInvite.parse(
+                invite(key, fingerprint, "A".repeat(43), now - 5 * 60 * 1000L - 1),
+                nowMillis = now,
+            )
         }
         assertThrows(IllegalArgumentException::class.java) {
             RelayInvite.parse(invite(key, fingerprint, "A".repeat(129), 30_000L), nowMillis = 1_000L)
