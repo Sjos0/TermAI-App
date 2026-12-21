@@ -74,7 +74,9 @@ jobs:
           test -x "$APKSIGNER"
           CERT_DIGEST="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print toupper($2); exit}')"
           EXPECTED="74EA096520CB2BEADE74533FD4EF2C00A2AB0744C0E527100C2544F142E867DA"
+          echo "Observed release certificate SHA-256: $CERT_DIGEST"
           if [[ "$CERT_DIGEST" != "$EXPECTED" ]]; then
+            echo "Expected release certificate SHA-256: $EXPECTED"
             echo "Release certificate fingerprint mismatch; refusing publication."
             exit 1
           fi
