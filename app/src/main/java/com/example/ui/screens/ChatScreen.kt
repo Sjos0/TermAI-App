@@ -26,6 +26,21 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -39,6 +54,10 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -120,14 +139,31 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(session.messages.size, lastMessageLength) {
-        if (session.messages.isNotEmpty() && isAtBottom) {
-            listState.animateScrollToItem(session.messages.lastIndex)
+    val isGenerating = session.status == SessionStatus.GENERATING
+    val showThinkingRow = isGenerating && session.messages.lastOrNull() !is ChatItem.AssistantMessage
+    var selectedTool by remember { mutableStateOf<ChatItem.ToolExecution?>(null) }
+    var elapsedSeconds by remember(session.id, session.thinkingStartedAtMs) { mutableLongStateOf(0L) }
+
+    LaunchedEffect(isGenerating, session.thinkingStartedAtMs) {
+        if (!isGenerating || session.thinkingStartedAtMs <= 0L) {
+            elapsedSeconds = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            elapsedSeconds = ((System.currentTimeMillis() - session.thinkingStartedAtMs) / 1000L).coerceAtLeast(0L)
+            delay(1000L)
         }
     }
 
-    val isGenerating = session.status == SessionStatus.GENERATING
-    val showThinkingRow = isGenerating && session.messages.lastOrNull() !is ChatItem.AssistantMessage
+    LaunchedEffect(session.messages.size, lastMessageLength) {
+        if (session.messages.isNotEmpty() && isAtBottom) {
+            if (isGenerating) {
+                listState.scrollToItem(session.messages.lastIndex)
+            } else {
+                listState.animateScrollToItem(session.messages.lastIndex)
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -264,16 +300,9 @@ fun ChatScreen(
                                 )
                                 is ChatItem.AssistantMessage -> AssistantMessageBubble(item)
                                 is ChatItem.ToolExecution -> {
-                                    val icon = when (item.iconType) {
-                                        ToolIconType.TERMINAL -> TermAiIcons.Terminal
-                                        ToolIconType.BUILD -> Icons.Rounded.Build
-                                        ToolIconType.DATABASE -> TermAiIcons.Storage
-                                        ToolIconType.STORAGE -> TermAiIcons.Storage
-                                        ToolIconType.SEARCH -> Icons.Rounded.Search
-                                    }
-                                    TermAiMonoPill(
-                                        text = item.commandText,
-                                        icon = icon,
+                                    ToolExecutionChip(
+                                        item = item,
+                                        onClick = { selectedTool = item },
                                     )
                                 }
                                 is ChatItem.ApprovalRequest -> ApprovalRequestCard(
@@ -300,8 +329,16 @@ fun ChatScreen(
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(14.dp),
                                 )
+                                val phaseLabel = session.thinkingPhase.ifBlank {
+                                    stringResource(R.string.chat_thinking_label)
+                                }
+                                val timerSuffix = if (elapsedSeconds > 0L) {
+                                    " (${formatElapsedLabel(elapsedSeconds)})"
+                                } else {
+                                    ""
+                                }
                                 Text(
-                                    text = stringResource(R.string.chat_thinking_label),
+                                    text = "$phaseLabel$timerSuffix",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -488,6 +525,13 @@ fun ChatScreen(
                 }
             }
         }
+    }
+    val openTool = selectedTool
+    if (openTool != null) {
+        ToolDetailBottomSheet(
+            item = openTool,
+            onDismiss = { selectedTool = null },
+        )
     }
 }
 
@@ -822,6 +866,208 @@ private fun ApprovalRequestCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+
+private fun formatElapsedLabel(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(0L)
+    return if (safe < 60L) {
+        "${safe}s"
+    } else {
+        val m = safe / 60L
+        val s = safe % 60L
+        "${m}m ${s.toString().padStart(2, '0')}s"
+    }
+}
+
+private fun toolIconVector(type: ToolIconType): ImageVector = when (type) {
+    ToolIconType.TERMINAL -> TermAiIcons.Terminal
+    ToolIconType.READ -> Icons.Rounded.Menu
+    ToolIconType.WRITE -> Icons.Rounded.Add
+    ToolIconType.EDIT -> Icons.Rounded.Edit
+    ToolIconType.SEARCH -> Icons.Rounded.Search
+    ToolIconType.WEB -> Icons.Rounded.Search
+    ToolIconType.MEMORY -> TermAiIcons.SmartToy
+    ToolIconType.SUBAGENT -> TermAiIcons.Tune
+    ToolIconType.TODO -> Icons.Rounded.Check
+    ToolIconType.CALCULATOR -> TermAiIcons.Bolt
+    ToolIconType.BUILD -> Icons.Rounded.Build
+    ToolIconType.DATABASE -> TermAiIcons.Storage
+    ToolIconType.STORAGE -> TermAiIcons.Storage
+}
+
+@Composable
+private fun ToolExecutionChip(
+    item: ChatItem.ToolExecution,
+    onClick: () -> Unit,
+) {
+    val label = item.toolName.ifBlank {
+        item.commandText.removePrefix("usou ").trim().ifBlank { "ferramenta" }
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.testTag("tool_chip_${item.id}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = toolIconVector(item.iconType),
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ToolDetailBottomSheet(
+    item: ChatItem.ToolExecution,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
+    val title = item.toolName.ifBlank {
+        item.commandText.removePrefix("usou ").trim().ifBlank { "Ferramenta" }
+    }
+    val detailText = item.detail.ifBlank { item.commandText }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = toolIconVector(item.iconType),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Detalhes da ferramenta executada",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = {
+                    val copyPayload = buildString {
+                        append(detailText)
+                        if (item.output.isNotBlank()) {
+                            append("\n\n")
+                            append(item.output)
+                        }
+                    }
+                    clipboard.setText(AnnotatedString(copyPayload))
+                }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Copiar",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            if (detailText.isNotBlank()) {
+                Text(
+                    text = "Comando / Parâmetros",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                        .padding(12.dp),
+                ) {
+                    Text(
+                        text = detailText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
+            if (item.output.isNotBlank()) {
+                Text(
+                    text = "Saída / Resultado",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                        .padding(12.dp),
+                ) {
+                    Text(
+                        text = item.output,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text("Fechar")
             }
         }
     }

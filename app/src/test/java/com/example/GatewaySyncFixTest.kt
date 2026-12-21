@@ -96,4 +96,31 @@ class GatewaySyncFixTest {
             TermaiApi.stripMarkdownPreview("**Triagem** `rápida`"),
         )
     }
+
+    @Test
+    fun parsesStatusPhaseEventsLikeTermaiTui() {
+        val inject = TermaiApi.parseSseEventResult("status", "{\"phase\":\"injetando\"}")
+        assertTrue(inject is TermaiApi.StreamEvent.Status)
+        assertEquals("Injetando memória", (inject as TermaiApi.StreamEvent.Status).phase)
+
+        val req = TermaiApi.parseSseEventResult("status", "{\"phase\":\"requisitando\"}")
+        assertEquals("Requisitando", (req as TermaiApi.StreamEvent.Status).phase)
+
+        val think = TermaiApi.parseSseEventResult("thinking", "{\"label\":\"pensando\"}")
+        assertEquals("Pensando", (think as TermaiApi.StreamEvent.Status).phase)
+    }
+
+    @Test
+    fun mapsDistinctIconsForTermaiTools() {
+        assertEquals(com.example.data.ToolIconType.TERMINAL, TermaiApi.iconForTool("Exec"))
+        assertEquals(com.example.data.ToolIconType.READ, TermaiApi.iconForTool("Read"))
+        assertEquals(com.example.data.ToolIconType.WRITE, TermaiApi.iconForTool("Write"))
+        assertEquals(com.example.data.ToolIconType.EDIT, TermaiApi.iconForTool("Editor"))
+        assertEquals(com.example.data.ToolIconType.SEARCH, TermaiApi.iconForTool("Grep"))
+        assertEquals(com.example.data.ToolIconType.WEB, TermaiApi.iconForTool("WebFetch"))
+        assertEquals(com.example.data.ToolIconType.MEMORY, TermaiApi.iconForTool("Memory"))
+        assertEquals(com.example.data.ToolIconType.SUBAGENT, TermaiApi.iconForTool("Subagents"))
+        assertEquals(com.example.data.ToolIconType.TODO, TermaiApi.iconForTool("Todo"))
+        assertEquals(com.example.data.ToolIconType.CALCULATOR, TermaiApi.iconForTool("Calculator"))
+    }
 }
