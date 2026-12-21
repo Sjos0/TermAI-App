@@ -52,6 +52,12 @@ data class RelayInvite(
     }
 
     companion object {
+        // The connector is the authority for grant expiry. This bounded allowance
+        // compensates for independent device/server wall clocks; the relay still
+        // rejects expired or already-consumed grants when they are redeemed.
+        private const val MAX_CLOCK_SKEW_MS = 5 * 60 * 1000L
+        private const val MAX_GRANT_TTL_MS = 5 * 60 * 1000L
+
         fun parse(raw: String, nowMillis: Long = System.currentTimeMillis()): RelayInvite {
             val uri = runCatching { URI(raw.trim()) }.getOrNull()
                 ?: throw IllegalArgumentException("invalid_relay_invite")
@@ -80,7 +86,11 @@ data class RelayInvite(
             val grant = payload.optString("grant")
             require(grant.length in 40..128 && grant.matches(Regex("[A-Za-z0-9_-]+"))) { "invalid_relay_grant" }
             val expiresAt = payload.optLong("expiresAt", 0L)
-            require(expiresAt > nowMillis && expiresAt <= nowMillis + 5 * 60 * 1000L) { "relay_grant_expired" }
+            val earliestAcceptedExpiry = nowMillis - MAX_CLOCK_SKEW_MS
+            val latestAcceptedExpiry = nowMillis + MAX_GRANT_TTL_MS + MAX_CLOCK_SKEW_MS
+            require(expiresAt > earliestAcceptedExpiry && expiresAt <= latestAcceptedExpiry) {
+                "relay_grant_expired"
+            }
             return RelayInvite(relay.trimEnd('/'), gatewayId, key, fingerprint, grant, expiresAt)
         }
 
