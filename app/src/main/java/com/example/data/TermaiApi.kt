@@ -90,6 +90,7 @@ class TermaiApi(
                 if (!ok) {
                     Result.Error("A ponte respondeu, mas o TermAI não está pronto.")
                 } else {
+                    AppDiagnostics.log("health ok (${latency}ms, v=$version)")
                     Result.Success(HealthResponse(ok = true, termaiVersion = version, latencyMs = latency))
                 }
             }
@@ -502,6 +503,7 @@ class TermaiApi(
                 return@withContext Result.Error("Código de pareamento inválido. Informe os seis dígitos exibidos pelo Gateway.")
             }
             val payload = JSONObject().put("code", pairingCode).toString()
+            AppDiagnostics.log("pairDirect -> $url/api/v1/pair")
             val request = requestBuilder("$url/api/v1/pair", "")
                 .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
@@ -711,6 +713,8 @@ class TermaiApi(
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     val errorBody = readLimitedHttpErrorBody(response.body)
+                    val parsedCode = parseGatewayError(errorBody)?.code ?: "sem_codigo"
+                    AppDiagnostics.log("http ${response.code} ${request.method} ${request.url.encodedPath} ($parsedCode)")
                     return Result.Error(
                         message = mapHttpError(response.code, errorBody, response.header("X-Dance-Release")),
                         isNetworkError = false,
@@ -721,6 +725,7 @@ class TermaiApi(
                 parser(body)
             }
         } catch (e: IOException) {
+            AppDiagnostics.log("rede ${request.method} ${request.url.encodedPath}: ${e.javaClass.simpleName}")
             Result.Error(message = mapNetworkError(e), isNetworkError = true)
         } catch (_: Exception) {
             Result.Error(message = "Resposta inesperada da ponte do TermAI.")
@@ -778,7 +783,7 @@ class TermaiApi(
             val payload = parseGatewayError(errorBody)
             val messageCode = normalizeGatewayErrorCode(payload?.message)
             val recognizedCodes = setOf(
-                "invalid_pairing_code", "pairing_code_invalid", "pairing_code_expired",
+                "invalid_pairing_code", "pairing_code_invalid", "pairing_code_expired", "invalid_or_expired_pairing_code",
                 "expired_pairing_code", "invalid_token", "expired_token", "token_invalid",
                 "insufficient_scope", "scope_insufficient", "host_not_trusted", "invalid_host",
                 "gateway_offline", "multiple_gateways_online", "pairing_timeout", "pairing_rate_limited",
@@ -798,7 +803,7 @@ class TermaiApi(
             }
 
             return when (errorCode) {
-                "invalid_pairing_code", "pairing_code_invalid", "pairing_code_expired", "expired_pairing_code" ->
+                "invalid_pairing_code", "pairing_code_invalid", "pairing_code_expired", "expired_pairing_code", "invalid_or_expired_pairing_code" ->
                     "Código de pareamento inválido ou expirado. Confira os seis dígitos e tente novamente."
                 "invalid_token", "expired_token", "token_invalid" ->
                     "Token do dispositivo inválido ou expirado. Faça o pareamento novamente."

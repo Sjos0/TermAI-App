@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiModel
+import com.example.data.AppDiagnostics
 import com.example.data.AppRoute
 import com.example.data.ApprovalStatus
 import com.example.data.ChatItem
@@ -177,6 +178,8 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
             return
         }
 
+        val modeLabel = when { isRelayInvite -> "relay_qr"; isRelayCodeEndpoint -> "relay_code"; TermaiApi.isPairingCode(token) -> "pair_direto"; else -> "token" }
+        AppDiagnostics.log("conectando modo=$modeLabel")
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -202,6 +205,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                 }
             }) {
                 is ConnectionAttempt.Failed -> {
+                    AppDiagnostics.log("conexao falhou: ${attempt.message}")
                     _uiState.update {
                         it.copy(
                             connection = it.connection.copy(
@@ -216,6 +220,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                     return@launch
                 }
                 is ConnectionAttempt.Connected -> {
+                    AppDiagnostics.log("conexao concluida (${attempt.health.latencyMs}ms)")
                     val effectiveUrl = attempt.serverUrl
                     val effectiveToken = attempt.accessToken
                     val health = attempt.health
