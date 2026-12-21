@@ -40,7 +40,7 @@ class TermaiApiTest {
 
     @Test
     fun relayEndpointRecognizesHttpsWorkersHostOnly() {
-        assertTrue(TermaiApi.isRelayEndpoint("https://termai-gateway-sjos0-live.sg.viaduct.sh"))
+        assertTrue(TermaiApi.isRelayEndpoint("https://termai-relay.fariassamuel0000.workers.dev"))
         assertTrue(TermaiApi.isRelayEndpoint("https://custom-relay.workers.dev/"))
         assertFalse(TermaiApi.isRelayEndpoint("http://termai-relay.fariassamuel0000.workers.dev"))
         assertFalse(TermaiApi.isRelayEndpoint("https://gateway.example"))
@@ -49,7 +49,7 @@ class TermaiApiTest {
 
     @Test
     fun relayCodeExchangePostsOnlyCodeAndValidatesReturnedInviteHost() = runBlocking {
-        val baseUrl = "https://termai-gateway-sjos0-live.sg.viaduct.sh"
+        val baseUrl = "https://termai-relay.fariassamuel0000.workers.dev"
         val inviteUri = validInvite(baseUrl)
         var updatedInvite: String? = null
         var requestCount = 0
@@ -102,7 +102,7 @@ class TermaiApiTest {
         val api = TermaiApi(client = client)
 
         val result = api.pairViaRelayCode(
-            "https://termai-gateway-sjos0-live.sg.viaduct.sh",
+            "https://termai-relay.fariassamuel0000.workers.dev",
             "012345",
         )
 
@@ -131,7 +131,7 @@ class TermaiApiTest {
         val api = TermaiApi(client = client)
 
         val result = api.pairViaRelayCode(
-            "https://termai-gateway-sjos0-live.sg.viaduct.sh",
+            "https://termai-relay.fariassamuel0000.workers.dev",
             "012345",
         )
 
