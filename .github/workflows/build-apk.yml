@@ -178,6 +178,7 @@ jobs:
               "R8 mapping retains com.example.viewmodel.TermAiViewModel; "
               "the exact Application constructor is present in the final APK DEX."
           )
+          PY
 
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
           test -x "$APKSIGNER"
