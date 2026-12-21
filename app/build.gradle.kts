@@ -33,7 +33,9 @@ android {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
+      // The permanent distribution key is named "termai-remoto"; CI may override this
+      // explicitly through KEY_ALIAS, but never fall back to the legacy "upload" alias.
+      keyAlias = System.getenv("KEY_ALIAS") ?: "termai-remoto"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
