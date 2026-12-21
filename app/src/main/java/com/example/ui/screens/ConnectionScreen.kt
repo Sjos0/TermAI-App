@@ -39,7 +39,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +61,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.AppDiagnostics
 import com.example.data.ConnectionState
 import com.example.data.TermaiApi
 import com.example.ui.components.TermAiBrandBadge
@@ -75,6 +80,8 @@ fun ConnectionScreen(
     modifier: Modifier = Modifier,
 ) {
     var showToken by rememberSaveable { mutableStateOf(false) }
+    var showLogs by rememberSaveable { mutableStateOf(false) }
+    val clipboardManager = LocalClipboardManager.current
     val isRelayCodeInput = connection.serverUrl.startsWith("termai://pair?") ||
         TermaiApi.isRelayEndpoint(connection.serverUrl)
 
@@ -388,6 +395,8 @@ fun ConnectionScreen(
                     Text(
                         text = if (isRelayCodeInput) {
                             "Código de uso único do Gateway. O relay entrega o convite e o token ao app com segurança."
+                        } else if (TermaiApi.isPairingCode(connection.accessToken.trim())) {
+                            "Código de 6 dígitos detectado — será usado para parear este celular."
                         } else {
                             stringResource(R.string.conn_token_hint)
                         },
@@ -463,13 +472,53 @@ fun ConnectionScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = "TermAI Remoto v${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = { showLogs = true },
+                            modifier = Modifier.testTag("connection_logs_button"),
+                        ) {
+                            Text(
+                                text = "Ver logs",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        Text(
+                            text = "TermAI Remoto v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (showLogs) {
+        val logText = AppDiagnostics.format()
+        AlertDialog(
+            onDismissRequest = { showLogs = false },
+            title = { Text("Logs de conexão") },
+            text = {
+                Text(
+                    text = logText,
+                    style = TermAiTheme.monoTypography.monoSm,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(logText))
+                    },
+                ) {
+                    Text("Copiar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogs = false }) {
+                    Text("Fechar")
+                }
+            },
+        )
     }
 }
