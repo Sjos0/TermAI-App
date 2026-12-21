@@ -154,8 +154,7 @@ jobs:
                   [dexdump, "-d", sys.argv[3]],
                   check=True,
                   capture_output=True,
-                  text=True,
-              ).stdout
+              ).stdout.decode("utf-8", errors="replace")
               class_descriptor = "Lcom/example/viewmodel/TermAiViewModel;"
               class_start = dump.find(class_descriptor)
               if class_start < 0:
