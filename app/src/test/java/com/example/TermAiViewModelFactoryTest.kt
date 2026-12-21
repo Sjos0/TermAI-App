@@ -21,6 +21,5 @@ class TermAiViewModelFactoryTest {
         val viewModel = factory.create(TermAiViewModel::class.java)
 
         assertNotNull(viewModel)
-        viewModel.onClearedForTest()
     }
 }
