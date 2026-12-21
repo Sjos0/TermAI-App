@@ -269,7 +269,7 @@ class AppUpdateManager(
                 }
             }
 
-            val selected = chosen ?: if (apkCount == 1) fallbackApk else null ?: return null
+            val selected = chosen ?: (if (apkCount == 1) fallbackApk else null) ?: return null
             val downloadUrl = selected.optString("browser_download_url").trim()
             if (!downloadUrl.startsWith("https://")) return null
 
