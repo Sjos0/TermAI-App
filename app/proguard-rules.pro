@@ -6,8 +6,13 @@
 -dontwarn org.openjsse.**
 
 # AndroidViewModelFactory instantiates AndroidViewModel subclasses through
-# their public Application constructor. Keep that reflective entry point in
-# minified release builds (including TermAiViewModel).
+# their public Application constructor. Keep the exact reflective entry point
+# and class identity so R8's final mapping can prove the constructor remains.
+-keep class com.example.viewmodel.TermAiViewModel {
+    public <init>(android.app.Application);
+}
+
+# Keep the same constructor contract for any other AndroidViewModel subclass.
 -keepclassmembers class * extends androidx.lifecycle.AndroidViewModel {
     public <init>(android.app.Application);
 }
