@@ -417,4 +417,98 @@ class ConnectionCoordinatorTest {
             )
         }
     }
+    @Test
+    fun relayPairingHandoffPromotesBearerRetriesHealthAndNavigatesToConversations() = runBlocking {
+        val healthStarted = CompletableDeferred<Unit>()
+        val allowFirstHealthToFinish = CompletableDeferred<Unit>()
+        val updatedInvite = "termai://pair?invite=rotated-after-code"
+        val storage = FakeTokenStorage()
+        val api = FakeGatewayApi(
+            relayCodePairingResult = TermaiApi.RelayPairingResult(
+                accessToken = "relay-code-bearer",
+                updatedInviteUri = updatedInvite,
+            ),
+            healthStarted = healthStarted,
+            allowHealthToFinish = allowFirstHealthToFinish,
+        )
+        val coordinator = ConnectionCoordinator(api, storage)
+        val relayUrl = "https://termai-relay.fariassamuel0000.workers.dev"
+        val uiState = MutableStateFlow(
+            TermAiUiState().copy(
+                connection = ConnectionState(
+                    serverUrl = relayUrl,
+                    accessToken = "012345",
+                    isTesting = true,
+                ),
+            ),
+        )
+
+        val firstAttempt = async {
+            coordinator.connect(relayUrl, "012345") { effectiveUrl, effectiveToken ->
+                uiState.value = uiState.value.copy(
+                    connection = uiState.value.connection.copy(
+                        serverUrl = effectiveUrl,
+                        accessToken = effectiveToken,
+                        isTesting = true,
+                        isConnected = false,
+                        errorMessage = null,
+                    ),
+                )
+            }
+        }
+
+        healthStarted.await()
+        assertEquals("relay://saved", uiState.value.connection.serverUrl)
+        assertEquals("relay-code-bearer", uiState.value.connection.accessToken)
+        assertTrue(uiState.value.connection.isTesting)
+        assertFalse(uiState.value.connection.isConnected)
+        assertEquals("relay-code-bearer", storage.readToken())
+        assertEquals(updatedInvite, storage.readRelayInvite())
+        assertEquals(1, api.relayCodePairCalls)
+
+        allowFirstHealthToFinish.complete(Unit)
+        val firstResult = firstAttempt.await()
+        assertTrue(firstResult is ConnectionAttempt.Failed)
+        firstResult as ConnectionAttempt.Failed
+        uiState.value = uiState.value.copy(
+            connection = uiState.value.connection.copy(
+                serverUrl = firstResult.serverUrl,
+                accessToken = firstResult.accessToken,
+                isTesting = false,
+                isConnected = false,
+                errorMessage = firstResult.message,
+            ),
+        )
+        assertEquals("relay-code-bearer", uiState.value.connection.accessToken)
+        assertTrue(uiState.value.route is AppRoute.Connection)
+
+        val retry = coordinator.connect(
+            uiState.value.connection.serverUrl,
+            uiState.value.connection.accessToken,
+        ) { effectiveUrl, effectiveToken ->
+            uiState.value = uiState.value.copy(
+                connection = uiState.value.connection.copy(
+                    serverUrl = effectiveUrl,
+                    accessToken = effectiveToken,
+                    isTesting = true,
+                    isConnected = false,
+                    errorMessage = null,
+                ),
+            )
+        }
+        assertTrue(retry is ConnectionAttempt.Connected)
+        retry as ConnectionAttempt.Connected
+        uiState.value = uiState.value.connectedToGateway(retry.serverUrl, retry.accessToken, retry.health)
+
+        assertEquals(AppRoute.MainShell, uiState.value.route)
+        assertEquals(MainTab.CONVERSATIONS, uiState.value.selectedTab)
+        assertTrue(uiState.value.connection.isConnected)
+        assertEquals("relay-code-bearer", uiState.value.connection.accessToken)
+        assertEquals(1, api.relayCodePairCalls)
+        assertEquals(0, api.relayPairCalls)
+        assertEquals(0, api.pairCalls)
+        assertEquals(listOf("relay://saved", "relay://saved"), api.healthUrls)
+        assertEquals(listOf("relay-code-bearer", "relay-code-bearer"), api.healthTokens)
+    }
+
 }
