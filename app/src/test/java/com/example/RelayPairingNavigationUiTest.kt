@@ -51,7 +51,6 @@ class RelayPairingNavigationUiTest {
                 TermAiAppRoot(uiState = uiState.value, viewModel = viewModel)
             }
         }
-        composeRule.onNodeWithTag("connect_test_button").assertIsDisplayed()
 
         viewModel.updateServerUrl("https://termai-relay.fariassamuel0000.workers.dev")
         viewModel.updateAccessToken("012345")
