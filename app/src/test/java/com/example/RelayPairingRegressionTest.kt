@@ -29,6 +29,61 @@ class RelayPairingRegressionTest {
     }
 
     @Test
+    fun relayInviteAcceptsGrantWhenDeviceClockIsBehindServerWithinTolerance() {
+        val key = ByteArray(32) { (it + 1).toByte() }
+        val fingerprint = MessageDigest.getInstance("SHA-256")
+            .digest(key).joinToString("") { "%02x".format(it) }
+        val serverNow = 1_000_000L
+        val deviceNow = serverNow - 4 * 60 * 1000L
+        val expiresAt = serverNow + 4 * 60 * 1000L
+
+        val parsed = RelayInvite.parse(
+            invite(key, fingerprint, "A".repeat(43), expiresAt),
+            nowMillis = deviceNow,
+        )
+
+        assertTrue(parsed.expiresAt == expiresAt)
+    }
+
+    @Test
+    fun relayInviteAcceptsGrantWhenDeviceClockIsAheadOfServerWithinTolerance() {
+        val key = ByteArray(32) { (it + 1).toByte() }
+        val fingerprint = MessageDigest.getInstance("SHA-256")
+            .digest(key).joinToString("") { "%02x".format(it) }
+        val serverNow = 1_000_000L
+        val deviceNow = serverNow + 2 * 60 * 1000L
+        val expiresAt = serverNow + 60 * 1000L
+
+        val parsed = RelayInvite.parse(
+            invite(key, fingerprint, "A".repeat(43), expiresAt),
+            nowMillis = deviceNow,
+        )
+
+        assertTrue(parsed.expiresAt == expiresAt)
+    }
+
+    @Test
+    fun relayInviteStillRejectsExpiryBeyondClockSkewAllowance() {
+        val key = ByteArray(32) { (it + 1).toByte() }
+        val fingerprint = MessageDigest.getInstance("SHA-256")
+            .digest(key).joinToString("") { "%02x".format(it) }
+        val now = 1_000_000L
+
+        assertThrows(IllegalArgumentException::class.java) {
+            RelayInvite.parse(
+                invite(key, fingerprint, "A".repeat(43), now - 5 * 60 * 1000L - 1),
+                nowMillis = now,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RelayInvite.parse(
+                invite(key, fingerprint, "A".repeat(43), now + 10 * 60 * 1000L + 1),
+                nowMillis = now,
+            )
+        }
+    }
+
+    @Test
     fun relayPairingAcceptsOnlySixAsciiDigitsAndRecognizesOnlyWorkerRootHttpsUrl() {
         assertTrue(TermaiApi.isPairingCode("012345"))
         assertFalse(TermaiApi.isPairingCode("12345"))
