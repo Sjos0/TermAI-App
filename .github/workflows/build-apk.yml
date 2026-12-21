@@ -103,19 +103,48 @@ jobs:
           import re
           import sys
 
-          current_class = ""
+          target_class = "com.example.viewmodel.TermAiViewModel"
           retained = False
+          in_target_class = False
           with open(sys.argv[1], encoding="utf-8") as mapping:
               for line in mapping:
                   if line and not line[0].isspace():
-                      current_class = line.split(" -> ", 1)[0].rstrip(":")
-                  elif current_class.rsplit(".", 1)[-1] == "TermAiViewModel":
-                      if re.search(r"<init>\(android\.app\.Application\).*-> <init>\s*$", line):
-                          retained = True
-                          break
+                      class_mapping = line.rstrip().split(" -> ", 1)
+                      in_target_class = (
+                          len(class_mapping) == 2
+                          and class_mapping[0].strip() == target_class
+                          and class_mapping[1].endswith(":")
+                      )
+                      continue
+
+                  if not in_target_class or " -> " not in line:
+                      continue
+
+                  source_member, mapped_member = line.strip().rsplit(" -> ", 1)
+                  # R8 may render the source constructor as either
+                  # "<init>(Application)" or "TermAiViewModel(Application)".
+                  # Accept only the exact one-argument Application signature
+                  # mapped to the JVM constructor; do not match overloads.
+                  source_member = source_member.strip()
+                  signature_matches = re.search(
+                      r"^(?:(?:\d+:\d+:)+)?(?:void\s+)?"
+                      r"(?:<init>|TermAiViewModel)\(android\.app\.Application\)"
+                      r"(?::\d+(?::\d+)?)?$",
+                      source_member,
+                  )
+                  if signature_matches and mapped_member.strip() == "<init>":
+                      retained = True
+                      break
+
           if not retained:
-              raise SystemExit("R8 mapping does not prove TermAiViewModel(Application) constructor retention")
-          print("R8 mapping confirms TermAiViewModel(Application) is retained.")
+              raise SystemExit(
+                  "R8 mapping does not prove "
+                  "com.example.viewmodel.TermAiViewModel(Application) constructor retention"
+              )
+          print(
+              "R8 mapping confirms "
+              "com.example.viewmodel.TermAiViewModel(Application) is retained."
+          )
           PY
 
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
