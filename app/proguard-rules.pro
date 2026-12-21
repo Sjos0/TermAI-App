@@ -5,6 +5,13 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
+# AndroidViewModelFactory instantiates AndroidViewModel subclasses through
+# their public Application constructor. Keep that reflective entry point in
+# minified release builds (including TermAiViewModel).
+-keepclassmembers class * extends androidx.lifecycle.AndroidViewModel {
+    public <init>(android.app.Application);
+}
+
 # Strip verbose android.util.Log calls in release builds for security & size
 -assumenosideeffects class android.util.Log {
     public static int d(...);
