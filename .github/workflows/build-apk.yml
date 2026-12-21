@@ -150,24 +150,46 @@ jobs:
               if not dexdump_candidates:
                   raise SystemExit("Android SDK dexdump was not found")
               dexdump = str(dexdump_candidates[-1])
-              dump = subprocess.run(
-                  [dexdump, "-d", sys.argv[3]],
-                  check=True,
-                  capture_output=True,
-              ).stdout.decode("utf-8", errors="replace")
+              import tempfile
+              import zipfile
+
               class_descriptor = "Lcom/example/viewmodel/TermAiViewModel;"
               class_header = "Class descriptor : '" + class_descriptor + "'"
-              class_start = dump.find(class_header)
-              if class_start < 0:
-                  raise SystemExit(
-                      "R8 mapping retains the class, but final APK DEX does not contain it"
+              dex_dumps = []
+              with zipfile.ZipFile(sys.argv[3]) as apk, tempfile.TemporaryDirectory() as temp_dir:
+                  dex_names = sorted(
+                      name for name in apk.namelist()
+                      if re.fullmatch(r"classes(?:[2-9][0-9]*)?\\.dex", name)
                   )
-              class_end = dump.find("\nClass descriptor", class_start + 1)
-              class_dump = dump[class_start:class_end if class_end >= 0 else None]
-              constructor_retained = (
-                  "name : '<init>'" in class_dump
-                  and "type : '(Landroid/app/Application;)V'" in class_dump
-              )
+                  if not dex_names:
+                      raise SystemExit("Final APK contains no DEX files")
+                  for index, dex_name in enumerate(dex_names):
+                      dex_path = Path(temp_dir) / f"classes-{index}.dex"
+                      dex_path.write_bytes(apk.read(dex_name))
+                      result = subprocess.run(
+                          [dexdump, "-d", str(dex_path)],
+                          check=True,
+                          capture_output=True,
+                      )
+                      dex_dumps.append(result.stdout.decode("utf-8", errors="replace"))
+
+              constructor_retained = False
+              for dump in dex_dumps:
+                  class_start = dump.find(class_header)
+                  if class_start < 0:
+                      continue
+                  class_end = dump.find("\\nClass descriptor", class_start + 1)
+                  class_dump = dump[class_start:class_end if class_end >= 0 else None]
+                  constructor_retained = (
+                      "name : '<init>'" in class_dump
+                      and "type : '(Landroid/app/Application;)V'" in class_dump
+                  )
+                  if constructor_retained:
+                      break
+              if not any(class_header in dump for dump in dex_dumps):
+                  raise SystemExit(
+                      "R8 mapping retains the class, but no final APK DEX file contains it"
+                  )
               if not constructor_retained:
                   raise SystemExit(
                       "R8 mapping omits the unchanged constructor and final APK DEX "
