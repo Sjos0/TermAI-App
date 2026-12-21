@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun TermAiAppRoot(
+internal fun TermAiAppRoot(
     uiState: TermAiUiState,
     viewModel: TermAiViewModel,
 ) {
