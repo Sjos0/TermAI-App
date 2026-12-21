@@ -158,7 +158,11 @@ jobs:
 
               # R8 may rename the class; inspect the mapped class name from mapping.txt.
               class_descriptor = "L" + mapped_target_class.replace(".", "/") + ";"
-              class_header = "Class descriptor : '" + class_descriptor + "'"
+              # dexdump aligns columns, so the colon may have multiple preceding spaces.
+              # Parse descriptor records instead of matching one exact header string.
+              descriptor_pattern = re.compile(
+                  r"(?m)^\s*Class descriptor\s*:\s*'([^']+)'\s*$"
+              )
               dex_dumps = []
               with zipfile.ZipFile(sys.argv[3]) as apk, tempfile.TemporaryDirectory() as temp_dir:
                   dex_names = sorted(
@@ -178,21 +182,40 @@ jobs:
                       dex_dumps.append(result.stdout.decode("utf-8", errors="replace"))
 
               constructor_retained = False
+              class_found = False
               for dump in dex_dumps:
-                  class_start = dump.find(class_header)
-                  if class_start < 0:
-                      continue
-                  class_end = dump.find("\nClass descriptor", class_start + 1)
-                  class_dump = dump[class_start:class_end if class_end >= 0 else None]
-                  constructor_retained = (
-                      "name : '<init>'" in class_dump
-                      and "type : '(Landroid/app/Application;)V'" in class_dump
-                  )
+                  descriptors = list(descriptor_pattern.finditer(dump))
+                  for index, descriptor in enumerate(descriptors):
+                      if descriptor.group(1) != class_descriptor:
+                          continue
+                      class_found = True
+                      class_end = (
+                          descriptors[index + 1].start()
+                          if index + 1 < len(descriptors)
+                          else len(dump)
+                      )
+                      class_dump = dump[descriptor.start():class_end]
+                      constructor_retained = bool(
+                          re.search(r"name\s*:\s*'<init>'", class_dump)
+                          and re.search(
+                              r"type\s*:\s*'\(Landroid/app/Application;\)V'",
+                              class_dump,
+                          )
+                      )
+                      if constructor_retained:
+                          break
                   if constructor_retained:
                       break
-              if not any(class_header in dump for dump in dex_dumps):
+              if not class_found:
+                  observed_descriptors = sorted({
+                      match.group(1)
+                      for dump in dex_dumps
+                      for match in descriptor_pattern.finditer(dump)
+                  })
                   raise SystemExit(
-                      "R8 mapping retains the class, but no final APK DEX file contains it"
+                      "R8 mapping retains the class, but no final APK DEX file "
+                      f"contains mapped descriptor {class_descriptor}; "
+                      f"observed {len(observed_descriptors)} class descriptors"
                   )
               if not constructor_retained:
                   raise SystemExit(
