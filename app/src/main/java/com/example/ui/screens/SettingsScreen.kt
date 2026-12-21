@@ -63,6 +63,7 @@ fun SettingsScreen(
     onToggleNotifications: (Boolean) -> Unit,
     onSelectFontSize: (FontSizeOption) -> Unit,
     onClearCache: () -> Unit,
+    onCheckUpdates: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -429,9 +430,13 @@ fun SettingsScreen(
                                 SecondarySettingsButton(
                                     label = stringResource(R.string.settings_check_updates),
                                     onClick = {
-                                        runCatching {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(releasesUrl))
-                                            context.startActivity(intent)
+                                        if (onCheckUpdates != null) {
+                                            onCheckUpdates()
+                                        } else {
+                                            runCatching {
+                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(releasesUrl))
+                                                context.startActivity(intent)
+                                            }
                                         }
                                     },
                                     testTag = "check_updates_button",

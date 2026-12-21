@@ -26,6 +26,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -34,6 +38,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AppRoute
+import com.example.data.AppUpdateManager
+import com.example.data.UpdateUiState
+import com.example.ui.components.UpdateDialog
 import com.example.data.MainTab
 import com.example.data.TermAiUiState
 import com.example.ui.components.TermAiBottomNavBar
@@ -44,6 +51,7 @@ import com.example.ui.screens.ModelsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.TermAiTheme
 import com.example.viewmodel.TermAiViewModel
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val appViewModel: TermAiViewModel by viewModels()
@@ -56,13 +64,30 @@ class MainActivity : ComponentActivity() {
             val viewModel = appViewModel
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val lifecycleOwner = LocalLifecycleOwner.current
+            val scope = rememberCoroutineScope()
+            val updateManager = remember { AppUpdateManager(applicationContext) }
+            var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+
+            LaunchedEffect(Unit) {
+                val result = updateManager.checkForUpdate(BuildConfig.VERSION_NAME)
+                if (result is UpdateUiState.Available) {
+                    updateState = result
+                }
+            }
 
             // Fecha SSE em segundo plano e reconecta ao voltar (seção 5 do PRD)
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
                         Lifecycle.Event.ON_STOP -> viewModel.onAppBackground()
-                        Lifecycle.Event.ON_START -> viewModel.onAppForeground()
+                        Lifecycle.Event.ON_START -> {
+                            viewModel.onAppForeground()
+                            val pending = updateState
+                            if (pending is UpdateUiState.NeedsInstallPermission && updateManager.canRequestPackageInstalls()) {
+                                val launched = updateManager.launchInstaller(this@MainActivity, pending.apkFile)
+                                updateState = if (launched) UpdateUiState.Idle else UpdateUiState.Error("Não foi possível abrir o instalador do Android.")
+                            }
+                        }
                         else -> Unit
                     }
                 }
@@ -91,6 +116,39 @@ class MainActivity : ComponentActivity() {
                 TermAiAppRoot(
                     uiState = uiState,
                     viewModel = viewModel,
+                    onCheckUpdates = {
+                        if (updateState !is UpdateUiState.Downloading) {
+                            updateState = UpdateUiState.Checking
+                            lifecycleOwner.lifecycle.let { _ -> }
+                            checkUpdatesAsync(scope, updateManager) { updateState = it }
+                        }
+                    },
+                )
+                UpdateDialog(
+                    state = updateState,
+                    onStartDownload = { release ->
+                        updateManager.startDownload(release, scope) { next ->
+                            updateState = next
+                            if (next is UpdateUiState.ReadyToInstall) {
+                                val launched = updateManager.launchInstaller(this@MainActivity, next.apkFile)
+                                if (launched) updateState = UpdateUiState.Idle
+                            }
+                        }
+                    },
+                    onCancelDownload = {
+                        updateManager.cancelDownload()
+                        updateState = UpdateUiState.Idle
+                    },
+                    onOpenInstallPermission = {
+                        runCatching {
+                            startActivity(updateManager.buildUnknownSourcesSettingsIntent())
+                        }
+                    },
+                    onInstallNow = { _, apkFile ->
+                        val launched = updateManager.launchInstaller(this@MainActivity, apkFile)
+                        updateState = if (launched) UpdateUiState.Idle else UpdateUiState.Error("Não foi possível abrir o instalador do Android.")
+                    },
+                    onDismiss = { updateState = UpdateUiState.Idle },
                 )
             }
         }
@@ -103,10 +161,21 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun checkUpdatesAsync(
+    scope: kotlinx.coroutines.CoroutineScope,
+    updateManager: AppUpdateManager,
+    onResult: (UpdateUiState) -> Unit,
+) {
+    scope.launch {
+        onResult(updateManager.checkForUpdate(BuildConfig.VERSION_NAME))
+    }
+}
+
 @Composable
 internal fun TermAiAppRoot(
     uiState: TermAiUiState,
     viewModel: TermAiViewModel,
+    onCheckUpdates: () -> Unit = {},
 ) {
     AnimatedContent(
         targetState = uiState.route,
@@ -134,6 +203,7 @@ internal fun TermAiAppRoot(
                 MainShellContainer(
                     uiState = uiState,
                     viewModel = viewModel,
+                    onCheckUpdates = onCheckUpdates,
                 )
             }
 
@@ -162,6 +232,7 @@ internal fun TermAiAppRoot(
                     MainShellContainer(
                         uiState = uiState,
                         viewModel = viewModel,
+                        onCheckUpdates = onCheckUpdates,
                     )
                 }
             }
@@ -173,6 +244,7 @@ internal fun TermAiAppRoot(
 private fun MainShellContainer(
     uiState: TermAiUiState,
     viewModel: TermAiViewModel,
+    onCheckUpdates: () -> Unit = {},
 ) {
     Box(
         modifier = Modifier
@@ -231,6 +303,7 @@ private fun MainShellContainer(
                             onToggleNotifications = viewModel::setNotificationsEnabled,
                             onSelectFontSize = viewModel::selectFontSize,
                             onClearCache = viewModel::clearCache,
+                            onCheckUpdates = onCheckUpdates,
                         )
                     }
                 }
