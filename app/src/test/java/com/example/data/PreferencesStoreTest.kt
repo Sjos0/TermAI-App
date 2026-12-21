@@ -17,7 +17,7 @@ class PreferencesStoreTest {
         val preferences = PreferencesStore(context, EmptyTokenStorage)
 
         assertEquals(
-            "https://termai-relay.fariassamuel0000.workers.dev",
+            "https://termai-gateway-sjos0-live.sg.viaduct.sh",
             preferences.serverUrl,
         )
     }

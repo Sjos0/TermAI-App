@@ -52,7 +52,7 @@ class RelayPairingNavigationUiTest {
             }
         }
 
-        viewModel.updateServerUrl("https://termai-relay.fariassamuel0000.workers.dev")
+        viewModel.updateServerUrl("https://termai-gateway-sjos0-live.sg.viaduct.sh")
         viewModel.updateAccessToken("012345")
         viewModel.connectAndTest()
 
@@ -112,7 +112,7 @@ private class FakeGatewayConnectionApi : GatewayConnectionApi {
     ): TermaiApi.Result<TermaiApi.RelayPairingResult> {
         relayCodePairCalls += 1
         assertTrue(TermaiApi.normalizeBaseUrl(updatedInviteUri) != null)
-        assertEquals("https://termai-relay.fariassamuel0000.workers.dev", relayBaseUrl)
+        assertEquals("https://termai-gateway-sjos0-live.sg.viaduct.sh", relayBaseUrl)
         assertEquals("012345", pairingCode)
         return TermaiApi.Result.Success(
             TermaiApi.RelayPairingResult(

@@ -129,7 +129,7 @@ class ConnectionCoordinatorTest {
         val firstCoordinator = ConnectionCoordinator(api, firstStorage)
 
         val first = firstCoordinator.connect(
-            "https://termai-relay.fariassamuel0000.workers.dev",
+            "https://termai-gateway-sjos0-live.sg.viaduct.sh",
             "012345",
         )
 
@@ -395,7 +395,7 @@ class ConnectionCoordinatorTest {
             pairingCode: String,
         ): TermaiApi.Result<TermaiApi.RelayPairingResult> {
             relayCodePairCalls += 1
-            assertEquals("https://termai-relay.fariassamuel0000.workers.dev", relayBaseUrl)
+            assertEquals("https://termai-gateway-sjos0-live.sg.viaduct.sh", relayBaseUrl)
             assertEquals("012345", pairingCode)
             return relayCodePairingResult?.let { TermaiApi.Result.Success(it) }
                 ?: TermaiApi.Result.Error("Relay code pairing is not used in this test")
@@ -432,7 +432,7 @@ class ConnectionCoordinatorTest {
             allowHealthToFinish = allowFirstHealthToFinish,
         )
         val coordinator = ConnectionCoordinator(api, storage)
-        val relayUrl = "https://termai-relay.fariassamuel0000.workers.dev"
+        val relayUrl = "https://termai-gateway-sjos0-live.sg.viaduct.sh"
         val uiState = MutableStateFlow(
             TermAiUiState().copy(
                 connection = ConnectionState(
