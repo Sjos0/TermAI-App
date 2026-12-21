@@ -29,17 +29,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.Calculate
-import androidx.compose.material.icons.rounded.Checklist
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.NoteAdd
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -64,6 +54,10 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -891,18 +885,18 @@ private fun formatElapsedLabel(seconds: Long): String {
 
 private fun toolIconVector(type: ToolIconType): ImageVector = when (type) {
     ToolIconType.TERMINAL -> TermAiIcons.Terminal
-    ToolIconType.READ -> Icons.Rounded.Description
-    ToolIconType.WRITE -> Icons.Rounded.NoteAdd
+    ToolIconType.READ -> Icons.Rounded.Menu
+    ToolIconType.WRITE -> Icons.Rounded.Add
     ToolIconType.EDIT -> Icons.Rounded.Edit
     ToolIconType.SEARCH -> Icons.Rounded.Search
-    ToolIconType.WEB -> Icons.Rounded.Public
-    ToolIconType.MEMORY -> Icons.Rounded.Psychology
-    ToolIconType.SUBAGENT -> Icons.Rounded.AccountTree
-    ToolIconType.TODO -> Icons.Rounded.Checklist
-    ToolIconType.CALCULATOR -> Icons.Rounded.Calculate
+    ToolIconType.WEB -> Icons.Rounded.Search
+    ToolIconType.MEMORY -> TermAiIcons.SmartToy
+    ToolIconType.SUBAGENT -> TermAiIcons.Tune
+    ToolIconType.TODO -> Icons.Rounded.Check
+    ToolIconType.CALCULATOR -> TermAiIcons.Bolt
     ToolIconType.BUILD -> Icons.Rounded.Build
     ToolIconType.DATABASE -> TermAiIcons.Storage
-    ToolIconType.STORAGE -> Icons.Rounded.Cloud
+    ToolIconType.STORAGE -> TermAiIcons.Storage
 }
 
 @Composable
@@ -939,7 +933,7 @@ private fun ToolExecutionChip(
                 overflow = TextOverflow.Ellipsis,
             )
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowRight,
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(14.dp),
@@ -1016,7 +1010,7 @@ private fun ToolDetailBottomSheet(
                     clipboard.setText(AnnotatedString(copyPayload))
                 }) {
                     Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
+                        imageVector = Icons.Rounded.Share,
                         contentDescription = "Copiar",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
