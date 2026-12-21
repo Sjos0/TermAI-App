@@ -253,7 +253,7 @@ class TermaiApiTest {
 
     @Test
     fun `iconForTool maps expected tool families`() {
-        assertEquals(ToolIconType.SEARCH, TermaiApi.iconForTool("Read"))
+        assertEquals(ToolIconType.READ, TermaiApi.iconForTool("Read"))
         assertEquals(ToolIconType.SEARCH, TermaiApi.iconForTool("Grep"))
         assertEquals(ToolIconType.TERMINAL, TermaiApi.iconForTool("Exec"))
         assertEquals(ToolIconType.BUILD, TermaiApi.iconForTool("build"))
