@@ -284,7 +284,7 @@ class TermaiApi(
                     val code = response.code
                     val errorBody = readLimitedHttpErrorBody(response.body)
                     val msg = mapHttpError(code, errorBody, response.header("X-Dance-Release"))
-                    AppDiagnostics.log("stream", "HTTP $code: $msg")
+                    AppDiagnostics.log("stream HTTP $code: $msg")
                     onEvent(StreamEvent.Error(msg, isNetworkError = false))
                     return call
                 }
