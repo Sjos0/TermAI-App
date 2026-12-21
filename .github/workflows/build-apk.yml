@@ -110,7 +110,7 @@ jobs:
                   if line and not line[0].isspace():
                       current_class = line.split(" -> ", 1)[0].rstrip(":")
                   elif current_class.rsplit(".", 1)[-1] == "TermAiViewModel":
-                      if re.search(r"<init>\\(android\\.app\\.Application\\).*-> <init>\\s*$", line):
+                      if re.search(r"<init>\(android\.app\.Application\).*-> <init>\s*$", line):
                           retained = True
                           break
           if not retained:
