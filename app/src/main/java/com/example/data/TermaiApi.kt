@@ -68,7 +68,8 @@ class TermaiApi(
 
     sealed interface StreamEvent {
         data class Token(val text: String) : StreamEvent
-        data class Tool(val name: String, val detail: String) : StreamEvent
+        data class Status(val phase: String) : StreamEvent
+        data class Tool(val name: String, val detail: String, val output: String = "") : StreamEvent
         data class Approval(val id: String, val description: String, val command: String) : StreamEvent
         data object Done : StreamEvent
         data class Error(val message: String, val isNetworkError: Boolean = false) : StreamEvent
@@ -179,8 +180,11 @@ class TermaiApi(
                         }
                         tool != null && role != "user" -> {
                             val cleanTool = cleanToolLabel(tool)
+                            val toolCommand = obj.optString("command").orEmpty()
+                                .ifBlank { obj.optString("args").orEmpty() }
+                                .ifBlank { obj.optString("arguments").orEmpty() }
+                            val toolOutput = if (role == "tool") content else obj.optString("output").orEmpty()
                             val toolText = when {
-                                cleanTool != null && content.isNotBlank() && role == "tool" -> "usou $cleanTool"
                                 cleanTool != null -> "usou $cleanTool"
                                 else -> null
                             }
@@ -190,6 +194,9 @@ class TermaiApi(
                                         id = "${itemId}_tool",
                                         iconType = iconForTool(cleanTool ?: tool),
                                         commandText = toolText,
+                                        toolName = cleanTool ?: tool,
+                                        detail = toolCommand,
+                                        output = toolOutput,
                                     )
                                 )
                             }
@@ -218,7 +225,10 @@ class TermaiApi(
                                 ChatItem.ToolExecution(
                                     id = itemId,
                                     iconType = iconForTool(content),
-                                    commandText = content,
+                                    commandText = "usou ferramenta",
+                                    toolName = "ferramenta",
+                                    detail = "",
+                                    output = content,
                                 )
                             )
                         }
@@ -303,6 +313,7 @@ class TermaiApi(
                     return call
                 }
 
+                var terminalEmitted = false
                 BufferedReader(InputStreamReader(body.byteStream(), StandardCharsets.UTF_8)).use { reader ->
                     var currentEvent = ""
                     val dataBuilder = StringBuilder()
@@ -310,12 +321,18 @@ class TermaiApi(
                     fun flushEvent() {
                         if (dataBuilder.isEmpty() && currentEvent.isEmpty()) return
                         val data = dataBuilder.toString().trim()
-                        parseSseEvent(currentEvent, data, onEvent)
+                        val parsed = parseSseEventResult(currentEvent, data)
                         currentEvent = ""
                         dataBuilder.clear()
+                        if (parsed != null) {
+                            if (parsed is StreamEvent.Done || parsed is StreamEvent.Error) {
+                                terminalEmitted = true
+                            }
+                            onEvent(parsed)
+                        }
                     }
 
-                    while (!call.isCanceled()) {
+                    while (!call.isCanceled() && !terminalEmitted) {
                         val line = reader.readLine() ?: break
                         when {
                             line.isEmpty() -> flushEvent()
@@ -329,9 +346,11 @@ class TermaiApi(
                             }
                         }
                     }
-                    flushEvent()
+                    if (!terminalEmitted) {
+                        flushEvent()
+                    }
                 }
-                if (!call.isCanceled()) {
+                if (!call.isCanceled() && !terminalEmitted) {
                     onEvent(StreamEvent.Done)
                 }
             }
@@ -845,6 +864,17 @@ class TermaiApi(
                     }
                     text.takeIf { it.isNotEmpty() }?.let { StreamEvent.Token(it) }
                 }
+                "status", "phase", "thinking", "reasoning" -> {
+                    val rawPhase = payload?.optString("phase").orEmpty()
+                        .ifBlank { payload?.optString("status").orEmpty() }
+                        .ifBlank { payload?.optString("label").orEmpty() }
+                        .ifBlank { json?.optString("phase").orEmpty() }
+                        .ifBlank { json?.optString("status").orEmpty() }
+                        .ifBlank { json?.optString("label").orEmpty() }
+                        .ifBlank { json?.optString("message").orEmpty() }
+                        .ifBlank { if (type == "thinking" || type == "reasoning") "Pensando" else rawData }
+                    mapThinkingPhase(rawPhase)?.let { StreamEvent.Status(it) }
+                }
                 "tool" -> {
                     val rawName = payload?.optString("toolName").orEmpty()
                         .ifBlank { payload?.optString("tool").orEmpty() }
@@ -854,11 +884,15 @@ class TermaiApi(
                     val name = cleanToolLabel(rawName) ?: return null
                     val detail = payload?.optString("command").orEmpty()
                         .ifBlank { payload?.optString("detail").orEmpty() }
-                        .ifBlank { payload?.optString("output").orEmpty() }
-                        .ifBlank { json?.optString("detail").orEmpty() }
+                        .ifBlank { payload?.optString("args").orEmpty() }
                         .ifBlank { json?.optString("command").orEmpty() }
+                        .ifBlank { json?.optString("detail").orEmpty() }
+                        .ifBlank { json?.optString("args").orEmpty() }
+                    val output = payload?.optString("output").orEmpty()
+                        .ifBlank { payload?.optString("result").orEmpty() }
                         .ifBlank { json?.optString("output").orEmpty() }
-                    StreamEvent.Tool(name, detail)
+                        .ifBlank { json?.optString("result").orEmpty() }
+                    StreamEvent.Tool(name, detail, output)
                 }
                 "approval_request" -> {
                     val id = json?.optString("approval_id").orEmpty()
@@ -990,10 +1024,32 @@ class TermaiApi(
             return normalized
         }
 
+        internal fun mapThinkingPhase(raw: String): String? {
+            val t = raw.trim()
+            if (t.isEmpty()) return null
+            val low = t.lowercase()
+            return when {
+                "injet" in low || "preflight" in low || "memória" in low || "memoria" in low -> "Injetando memória"
+                "requisit" in low || "request" in low || "enviando" in low -> "Requisitando"
+                "pens" in low || "think" in low || "reason" in low -> "Pensando"
+                "trabalh" in low || "work" in low || "tool" in low || "execut" in low -> "Trabalhando"
+                else -> t.take(40)
+            }
+        }
+
         fun iconForTool(toolName: String): ToolIconType {
             val n = toolName.lowercase()
             return when {
-                "read" in n || "grep" in n || "search" in n || "find" in n -> ToolIconType.SEARCH
+                "exec" in n || "shell" in n || "bash" in n || "terminal" in n || "cmd" in n -> ToolIconType.TERMINAL
+                "read" in n || "list" in n || "cat" in n -> ToolIconType.READ
+                "write" in n || "create" in n -> ToolIconType.WRITE
+                "edit" in n || "editor" in n || "patch" in n -> ToolIconType.EDIT
+                "grep" in n || "search" in n || "find" in n || "glob" in n -> ToolIconType.SEARCH
+                "web" in n || "fetch" in n || "http" in n || "curl" in n || "browser" in n -> ToolIconType.WEB
+                "memor" in n || "memo" in n -> ToolIconType.MEMORY
+                "subagent" in n || "agent" in n -> ToolIconType.SUBAGENT
+                "todo" in n || "task" in n -> ToolIconType.TODO
+                "calc" in n || "math" in n -> ToolIconType.CALCULATOR
                 "build" in n || "compile" in n -> ToolIconType.BUILD
                 "sql" in n || "db" in n || "psql" in n -> ToolIconType.DATABASE
                 "s3" in n || "storage" in n || "backup" in n -> ToolIconType.STORAGE

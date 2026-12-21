@@ -41,10 +41,18 @@ enum class MessageSendState {
 
 enum class ToolIconType {
     TERMINAL,
+    READ,
+    WRITE,
+    EDIT,
+    SEARCH,
+    WEB,
+    MEMORY,
+    SUBAGENT,
+    TODO,
+    CALCULATOR,
     BUILD,
     DATABASE,
     STORAGE,
-    SEARCH,
 }
 
 enum class SessionStatus {
@@ -80,6 +88,9 @@ sealed interface ChatItem {
         override val id: String,
         val iconType: ToolIconType,
         val commandText: String,
+        val toolName: String = "",
+        val detail: String = "",
+        val output: String = "",
     ) : ChatItem
 
     @Immutable
@@ -100,6 +111,8 @@ data class ChatSession(
     val timestampLabel: String,
     val status: SessionStatus = SessionStatus.IDLE,
     val messages: List<ChatItem> = emptyList(),
+    val thinkingPhase: String = "",
+    val thinkingStartedAtMs: Long = 0L,
 )
 
 @Immutable

@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.Call
 
@@ -380,8 +381,29 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                             settings = state.settings.copy(cacheSizeBytes = cacheBytes),
                             sessions = state.sessions.map { s ->
                                 if (s.id == sessionId) {
+                                    val remoteIds = messages.map { it.id }.toSet()
+                                    val remoteUserTexts = messages
+                                        .filterIsInstance<ChatItem.UserMessage>()
+                                        .map { it.text.trim() }
+                                        .toSet()
+                                    val preservedLocal = s.messages.filter { local ->
+                                        when (local) {
+                                            is ChatItem.UserMessage ->
+                                                local.id !in remoteIds &&
+                                                    (local.sendState != MessageSendState.SENT ||
+                                                        (s.status == SessionStatus.GENERATING && local.text.trim() !in remoteUserTexts))
+                                            is ChatItem.AssistantMessage ->
+                                                local.isStreaming && s.status == SessionStatus.GENERATING && local.id !in remoteIds
+                                            else -> false
+                                        }
+                                    }
+                                    val mergedMessages = if (preservedLocal.isEmpty()) {
+                                        messages
+                                    } else {
+                                        messages + preservedLocal
+                                    }
                                     s.copy(
-                                        messages = messages,
+                                        messages = mergedMessages,
                                         status = if (hasPendingApproval) {
                                             SessionStatus.WAITING_APPROVAL
                                         } else if (s.status == SessionStatus.GENERATING) {
@@ -515,6 +537,8 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                         preview = text,
                         timestampLabel = now,
                         status = SessionStatus.GENERATING,
+                        thinkingPhase = "Injetando memória",
+                        thinkingStartedAtMs = System.currentTimeMillis(),
                         messages = newMessages,
                     )
                 }
@@ -524,7 +548,22 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
 
         val job = viewModelScope.launch(Dispatchers.IO) {
             var assistantCreated = false
+            var phaseReceivedFromServer = false
             val textBuffer = StringBuilder()
+            val phaseJob = launch {
+                delay(700L)
+                if (!phaseReceivedFromServer && !assistantCreated) {
+                    updateSession(sessionId) { s ->
+                        if (s.status == SessionStatus.GENERATING) s.copy(thinkingPhase = "Requisitando") else s
+                    }
+                }
+                delay(900L)
+                if (!phaseReceivedFromServer && !assistantCreated) {
+                    updateSession(sessionId) { s ->
+                        if (s.status == SessionStatus.GENERATING) s.copy(thinkingPhase = "Pensando") else s
+                    }
+                }
+            }
 
             val call = api.streamMessage(
                 baseUrl = conn.serverUrl,
@@ -533,11 +572,24 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                 content = text,
             ) { event ->
                 when (event) {
+                    is TermaiApi.StreamEvent.Status -> {
+                        phaseReceivedFromServer = true
+                        phaseJob.cancel()
+                        updateSession(sessionId) { s ->
+                            if (s.status == SessionStatus.GENERATING) {
+                                s.copy(thinkingPhase = event.phase)
+                            } else {
+                                s
+                            }
+                        }
+                    }
+
                     is TermaiApi.StreamEvent.Token -> {
                         textBuffer.append(event.text)
                         val snapshot = textBuffer.toString()
                         if (!assistantCreated) {
                             assistantCreated = true
+                            phaseJob.cancel()
                             updateSession(sessionId) { s ->
                                 val acked = s.messages.map { item ->
                                     if (item.id == userMsgId && item is ChatItem.UserMessage) {
@@ -548,6 +600,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                                 }
                                 s.copy(
                                     preview = snapshot.take(120),
+                                    thinkingPhase = "",
                                     messages = acked + ChatItem.AssistantMessage(
                                         id = assistantMsgId,
                                         text = snapshot,
@@ -573,15 +626,15 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                     }
 
                     is TermaiApi.StreamEvent.Tool -> {
-                        val toolText = if (event.detail.isNotBlank()) {
-                            "usou ${event.name} · ${event.detail}"
-                        } else {
-                            "usou ${event.name}"
-                        }
+                        phaseReceivedFromServer = true
+                        phaseJob.cancel()
                         val toolItem = ChatItem.ToolExecution(
                             id = "t_${UUID.randomUUID().toString().take(8)}",
                             iconType = TermaiApi.iconForTool(event.name),
-                            commandText = toolText,
+                            commandText = "usou ${event.name}",
+                            toolName = event.name,
+                            detail = event.detail,
+                            output = event.output,
                         )
                         updateSession(sessionId) { s ->
                             val acked = s.messages.map { item ->
@@ -591,7 +644,10 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                                     item
                                 }
                             }
-                            s.copy(messages = acked + toolItem)
+                            s.copy(
+                                thinkingPhase = "Trabalhando · ${event.name}",
+                                messages = acked + toolItem,
+                            )
                         }
                     }
 
@@ -619,10 +675,12 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                     }
 
                     TermaiApi.StreamEvent.Done -> {
+                        phaseJob.cancel()
                         finalizeSessionStream(sessionId, userMsgId, assistantMsgId)
                     }
 
                     is TermaiApi.StreamEvent.Error -> {
+                        phaseJob.cancel()
                         updateSession(sessionId) { s ->
                             val hasPendingApproval = s.messages.any {
                                 it is ChatItem.ApprovalRequest && it.status == ApprovalStatus.PENDING
@@ -643,6 +701,8 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                             }
                             s.copy(
                                 status = if (hasPendingApproval) SessionStatus.WAITING_APPROVAL else SessionStatus.IDLE,
+                                thinkingPhase = "",
+                                thinkingStartedAtMs = 0L,
                                 messages = updatedMessages,
                             )
                         }
@@ -662,6 +722,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                     }
                 }
             }
+            phaseJob.cancel()
             if (call != null) {
                 activeCalls[sessionId] = call
             }
@@ -673,6 +734,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
 
     private fun finalizeSessionStream(sessionId: String, userMsgId: String, assistantMsgId: String) {
         var sessionTitle = ""
+        var cleanedSnapshot: List<ChatItem> = emptyList()
         updateSession(sessionId) { s ->
             sessionTitle = s.title
             val hasPendingApproval = s.messages.any {
@@ -689,20 +751,28 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                     else -> item
                 }
             }
-            runCatching { cacheDb.saveMessages(sessionId, cleaned) }
+            cleanedSnapshot = cleaned
             s.copy(
                 status = if (hasPendingApproval) SessionStatus.WAITING_APPROVAL else SessionStatus.IDLE,
+                thinkingPhase = "",
+                thinkingStartedAtMs = 0L,
                 timestampLabel = currentTimeLabel(),
                 messages = cleaned,
             )
         }
-        val cacheBytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
         _uiState.update {
             it.copy(
                 isOffline = false,
                 offlineBannerMessage = null,
-                settings = it.settings.copy(cacheSizeBytes = cacheBytes),
             )
+        }
+        // Persiste em background sem travar a exibição imediata da resposta final
+        viewModelScope.launch(Dispatchers.IO) {
+            if (cleanedSnapshot.isNotEmpty()) {
+                runCatching { cacheDb.saveMessages(sessionId, cleanedSnapshot) }
+            }
+            val cacheBytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
+            _uiState.update { it.copy(settings = it.settings.copy(cacheSizeBytes = cacheBytes)) }
         }
         if (!isAppInForeground && _uiState.value.settings.notificationsEnabled && sessionTitle.isNotBlank()) {
             TermaiNotifications.showReplyFinished(getApplication(), sessionTitle)
