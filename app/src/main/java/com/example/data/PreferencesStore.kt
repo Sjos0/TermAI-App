@@ -68,7 +68,7 @@ class PreferencesStore(
         }
 
     companion object {
-        const val DEFAULT_SERVER_URL = "https://termai-gateway-sjos0-live.sg.viaduct.sh"
+        const val DEFAULT_SERVER_URL = "https://termai-gateway-sjos0-live.nyc.viaduct.sh"
         private const val PREFS_NAME = "termai_remoto_prefs"
         private const val KEY_SERVER_URL = "bridge_url"
         private const val KEY_HAS_CONNECTED = "has_connected_once"
