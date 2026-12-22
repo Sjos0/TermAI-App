@@ -40,6 +40,7 @@ import com.example.ui.theme.TermAiTheme
 
 private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
+    data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock
     data class Paragraph(val text: String) : MdBlock
     data class CodeBlock(val language: String, val code: String) : MdBlock
     data class BlockQuote(val lines: List<String>) : MdBlock
@@ -213,6 +214,71 @@ fun BasicMarkdownText(
                     )
                 }
 
+                is MdBlock.Table -> {
+                    val colCount = block.headers.size.coerceAtLeast(1)
+                    val colWidths = List(colCount) { col ->
+                        val headerLen = block.headers.getOrNull(col)?.length ?: 0
+                        val maxRowLen = block.rows.maxOfOrNull { it.getOrNull(col)?.length ?: 0 } ?: 0
+                        (maxOf(headerLen, maxRowLen, 6) * 8 + 20).coerceIn(84, 240).dp
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = codeBg.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, codeBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .background(codeBg)
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                block.headers.forEachIndexed { idx, cell ->
+                                    Text(
+                                        text = buildInlineAnnotated(
+                                            raw = cell,
+                                            inlineCodeBg = codeBg,
+                                            inlineCodeColor = accent,
+                                            linkColor = accent,
+                                        ),
+                                        style = style.copy(fontWeight = FontWeight.SemiBold),
+                                        color = textColor,
+                                        modifier = Modifier
+                                            .width(colWidths[idx])
+                                            .padding(horizontal = 10.dp),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(thickness = 1.dp, color = codeBorder)
+                            block.rows.forEachIndexed { rowIdx, row ->
+                                if (rowIdx > 0) {
+                                    HorizontalDivider(thickness = 0.5.dp, color = codeBorder.copy(alpha = 0.7f))
+                                }
+                                Row(modifier = Modifier.padding(vertical = 7.dp)) {
+                                    for (idx in 0 until colCount) {
+                                        val cell = row.getOrNull(idx).orEmpty()
+                                        Text(
+                                            text = buildInlineAnnotated(
+                                                raw = cell,
+                                                inlineCodeBg = codeBg,
+                                                inlineCodeColor = accent,
+                                                linkColor = accent,
+                                            ),
+                                            style = style,
+                                            color = textColor,
+                                            modifier = Modifier
+                                                .width(colWidths[idx])
+                                                .padding(horizontal = 10.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 is MdBlock.Paragraph -> {
                     Text(
                         text = buildInlineAnnotated(
@@ -234,6 +300,15 @@ private val HEADING_REGEX = Regex("""^(#{1,6})\s+(.*)$""")
 private val ORDERED_LIST_REGEX = Regex("""^(\d+\.)\s+(.*)$""")
 private val RULE_REGEX = Regex("""^([-*_])\1{2,}\s*$""")
 
+private val TABLE_SEP_REGEX = Regex("""^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$""")
+
+private fun splitTableRow(row: String): List<String> {
+    var s = row.trim()
+    if (s.startsWith("|")) s = s.drop(1)
+    if (s.endsWith("|")) s = s.dropLast(1)
+    return s.split('|').map { it.trim() }
+}
+
 private fun parseMarkdownBlocks(input: String): List<MdBlock> {
     if (input.isEmpty()) return emptyList()
     val lines = input.replace("\r\n", "\n").split('\n')
@@ -250,7 +325,10 @@ private fun parseMarkdownBlocks(input: String): List<MdBlock> {
         }
     }
 
-    for (line in lines) {
+    var i = 0
+    while (i < lines.size) {
+        val line = lines[i]
+        i++
         val leadingSpaces = line.indexOfFirst { it != ' ' }.let { if (it < 0) line.length else it }
         val trimmed = line.trimStart()
 
@@ -292,6 +370,22 @@ private fun parseMarkdownBlocks(input: String): List<MdBlock> {
         if (RULE_REGEX.matches(trimmed)) {
             blocks += MdBlock.Rule
             continue
+        }
+
+        if (trimmed.contains('|') && i < lines.size && TABLE_SEP_REGEX.matches(lines[i].trim())) {
+            val headers = splitTableRow(trimmed)
+            i++ // skip separator line
+            val rows = mutableListOf<List<String>>()
+            while (i < lines.size) {
+                val r = lines[i].trim()
+                if (r.isEmpty() || !r.contains('|')) break
+                rows += splitTableRow(r)
+                i++
+            }
+            if (headers.isNotEmpty()) {
+                blocks += MdBlock.Table(headers, rows)
+                continue
+            }
         }
 
         if (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ")) {

@@ -69,7 +69,7 @@ class TermaiApi(
     sealed interface StreamEvent {
         data class Token(val text: String) : StreamEvent
         data class Status(val phase: String) : StreamEvent
-        data class Tool(val name: String, val detail: String, val output: String = "") : StreamEvent
+        data class Tool(val name: String, val detail: String, val output: String = "", val isSuccess: Boolean? = null) : StreamEvent
         data class Approval(val id: String, val description: String, val command: String) : StreamEvent
         data object Done : StreamEvent
         data class Error(val message: String, val isNetworkError: Boolean = false) : StreamEvent
@@ -180,11 +180,13 @@ class TermaiApi(
                         }
                         tool != null && role != "user" -> {
                             val cleanTool = cleanToolLabel(tool)
-                            val toolCommand = obj.optString("command").orEmpty()
-                                .ifBlank { obj.optString("args").orEmpty() }
-                                .ifBlank { obj.optString("arguments").orEmpty() }
+                            val payloadObj = obj.optJSONObject("payload")
+                            val toolCommand = extractToolDetail(payloadObj, obj)
                             val toolOutput = if (role == "tool") content else obj.optString("output").orEmpty()
+                                .ifBlank { obj.optString("result").orEmpty() }
+                            val toolSuccess = inferToolSuccess(toolOutput, payloadObj, obj)
                             val toolText = when {
+                                cleanTool != null && toolCommand.isNotBlank() -> "$cleanTool $toolCommand"
                                 cleanTool != null -> "usou $cleanTool"
                                 else -> null
                             }
@@ -197,6 +199,7 @@ class TermaiApi(
                                         toolName = cleanTool ?: tool,
                                         detail = toolCommand,
                                         output = toolOutput,
+                                        isSuccess = toolSuccess,
                                     )
                                 )
                             }
@@ -882,17 +885,13 @@ class TermaiApi(
                         .ifBlank { json?.optString("tool").orEmpty() }
                         .ifBlank { if (json == null) rawData else "" }
                     val name = cleanToolLabel(rawName) ?: return null
-                    val detail = payload?.optString("command").orEmpty()
-                        .ifBlank { payload?.optString("detail").orEmpty() }
-                        .ifBlank { payload?.optString("args").orEmpty() }
-                        .ifBlank { json?.optString("command").orEmpty() }
-                        .ifBlank { json?.optString("detail").orEmpty() }
-                        .ifBlank { json?.optString("args").orEmpty() }
+                    val detail = extractToolDetail(payload, json)
                     val output = payload?.optString("output").orEmpty()
                         .ifBlank { payload?.optString("result").orEmpty() }
                         .ifBlank { json?.optString("output").orEmpty() }
                         .ifBlank { json?.optString("result").orEmpty() }
-                    StreamEvent.Tool(name, detail, output)
+                    val isSuccess = inferToolSuccess(output, payload, json)
+                    StreamEvent.Tool(name, detail, output, isSuccess)
                 }
                 "approval_request" -> {
                     val id = json?.optString("approval_id").orEmpty()
@@ -1035,6 +1034,66 @@ class TermaiApi(
                 "trabalh" in low || "work" in low || "tool" in low || "execut" in low -> "Trabalhando"
                 else -> t.take(40)
             }
+        }
+
+
+        private fun extractToolDetail(vararg sources: JSONObject?): String {
+            val directKeys = listOf("command", "cmd", "detail", "summary", "action", "path", "file", "query", "url")
+            val containerKeys = listOf("args", "arguments", "input", "params", "parameters", "tool_input", "toolArgs")
+            for (src in sources) {
+                if (src == null) continue
+                for (k in directKeys) {
+                    val v = src.optString(k).trim()
+                    if (v.isNotEmpty() && v != "null") return v
+                }
+                for (ck in containerKeys) {
+                    val nestedObj = src.optJSONObject(ck)
+                    if (nestedObj != null) {
+                        for (k in directKeys) {
+                            val v = nestedObj.optString(k).trim()
+                            if (v.isNotEmpty() && v != "null") return v
+                        }
+                        val dumped = nestedObj.toString().trim()
+                        if (dumped.isNotEmpty() && dumped != "{}") return dumped
+                    }
+                    val rawStr = src.optString(ck).trim()
+                    if (rawStr.isNotEmpty() && rawStr != "null" && rawStr != "{}") {
+                        if (rawStr.startsWith("{")) {
+                            runCatching {
+                                val parsed = JSONObject(rawStr)
+                                for (k in directKeys) {
+                                    val v = parsed.optString(k).trim()
+                                    if (v.isNotEmpty() && v != "null") return v
+                                }
+                            }
+                        }
+                        return rawStr
+                    }
+                }
+            }
+            return ""
+        }
+
+        private fun inferToolSuccess(output: String, vararg sources: JSONObject?): Boolean? {
+            for (src in sources) {
+                if (src == null) continue
+                if (src.has("isError")) return !src.optBoolean("isError", false)
+                if (src.has("is_error")) return !src.optBoolean("is_error", false)
+                if (src.has("success")) return src.optBoolean("success", true)
+                if (src.has("ok")) return src.optBoolean("ok", true)
+                if (src.has("exitCode")) return src.optInt("exitCode", 0) == 0
+                if (src.has("exit_code")) return src.optInt("exit_code", 0) == 0
+                val status = src.optString("status").lowercase().trim()
+                if (status in listOf("error", "failed", "failure", "denied", "rejected", "cancelled")) return false
+                if (status in listOf("ok", "success", "succeeded", "completed", "done")) return true
+            }
+            val lower = output.lowercase()
+            if (lower.startsWith("erro") || lower.startsWith("error") ||
+                lower.contains("permission denied") || lower.contains("permissão negada") ||
+                lower.contains("recusad") || lower.contains("exit code 1") || lower.contains("failed")) {
+                return false
+            }
+            return if (output.isNotBlank()) true else true
         }
 
         fun iconForTool(toolName: String): ToolIconType {

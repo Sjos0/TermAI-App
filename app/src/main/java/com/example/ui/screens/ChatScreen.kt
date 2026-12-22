@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
@@ -79,6 +80,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
@@ -410,62 +412,95 @@ fun ChatScreen(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    var canStopGeneration by remember { mutableStateOf(false) }
+                    LaunchedEffect(isGenerating) {
+                        if (isGenerating) {
+                            canStopGeneration = false
+                            delay(5_000L)
+                            canStopGeneration = true
+                        } else {
+                            canStopGeneration = false
+                        }
+                    }
+                    val showStopButton = isGenerating && canStopGeneration
+                    val showTopFade = draftText.count { it == '\n' } >= 5 || draftText.length > 220
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OutlinedTextField(
-                            value = draftText,
-                            onValueChange = onDraftChange,
-                            placeholder = {
-                                Text(
-                                    text = if (session.status == SessionStatus.WAITING_APPROVAL) {
-                                        "Responda a aprovação acima para enviar..."
-                                    } else {
-                                        stringResource(R.string.chat_input_placeholder)
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.outline,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                        Box(modifier = Modifier.weight(1f)) {
+                            OutlinedTextField(
+                                value = draftText,
+                                onValueChange = onDraftChange,
+                                placeholder = {
+                                    Text(
+                                        text = if (session.status == SessionStatus.WAITING_APPROVAL) {
+                                            "Responda a aprovação acima para enviar..."
+                                        } else {
+                                            stringResource(R.string.chat_input_placeholder)
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.outline,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                singleLine = false,
+                                minLines = 1,
+                                maxLines = 6,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { onSendClick() }),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    focusedBorderColor = TermAiTheme.semanticColors.accent,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                    cursorColor = TermAiTheme.semanticColors.accent,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("chat_message_input"),
+                            )
+                            if (showTopFade) {
+                                val fadeBg = MaterialTheme.colorScheme.surfaceContainerLow
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 2.dp, vertical = 2.dp)
+                                        .height(22.dp)
+                                        .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(fadeBg, Color.Transparent),
+                                            ),
+                                        ),
                                 )
-                            },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { onSendClick() }),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                focusedBorderColor = TermAiTheme.semanticColors.accent,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                cursorColor = TermAiTheme.semanticColors.accent,
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("chat_message_input"),
-                        )
-                        val canSend = draftText.isNotBlank() && session.status != SessionStatus.WAITING_APPROVAL
+                            }
+                        }
+                        val canSend = draftText.isNotBlank() && !isGenerating && session.status != SessionStatus.WAITING_APPROVAL
                         Surface(
-                            onClick = if (isGenerating) onStopClick else onSendClick,
-                            enabled = isGenerating || canSend,
+                            onClick = if (showStopButton) onStopClick else onSendClick,
+                            enabled = showStopButton || canSend,
                             shape = CircleShape,
                             color = when {
-                                isGenerating -> Color(0xFFDC2626)
+                                showStopButton -> Color(0xFFDC2626)
                                 canSend -> TermAiTheme.semanticColors.accent
                                 else -> TermAiTheme.semanticColors.accent.copy(alpha = 0.55f)
                             },
                             contentColor = Color.White,
                             modifier = Modifier
                                 .size(48.dp)
-                                .testTag(if (isGenerating) "stop_generation_button" else "chat_send_button"),
+                                .testTag(if (showStopButton) "stop_generation_button" else "chat_send_button"),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                if (isGenerating) {
+                                if (showStopButton) {
                                     Box(
                                         modifier = Modifier
                                             .size(16.dp)
@@ -879,10 +914,15 @@ private fun ToolExecutionChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            val statusTint = when (item.isSuccess) {
+                true -> Color(0xFF22C55E)
+                false -> Color(0xFFEF4444)
+                null -> MaterialTheme.colorScheme.primary
+            }
             Icon(
                 imageVector = toolIconVector(item.iconType),
                 contentDescription = label,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = statusTint,
                 modifier = Modifier.size(14.dp),
             )
             Text(
@@ -913,7 +953,11 @@ private fun ToolDetailBottomSheet(
     val title = item.toolName.ifBlank {
         item.commandText.removePrefix("usou ").trim().ifBlank { "Ferramenta" }
     }
-    val detailText = item.detail.ifBlank { item.commandText }
+    val detailText = when {
+        item.detail.isNotBlank() && title.equals("exec", ignoreCase = true) -> "$ ${item.detail.removePrefix("$ ").trim()}"
+        item.detail.isNotBlank() -> item.detail
+        else -> item.commandText
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

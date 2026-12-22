@@ -33,7 +33,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +74,17 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val releasesUrl = stringResource(R.string.github_releases_url)
+    val prefs = remember { context.getSharedPreferences("termai_cli_config", Context.MODE_PRIVATE) }
+    var memoryFlushEnabled by remember { mutableStateOf(prefs.getBoolean("memory_flush_enabled", true)) }
+    var memoryFlushInterval by remember { mutableIntStateOf(prefs.getInt("memory_flush_interval", 15)) }
+    var requestTimeoutSec by remember { mutableIntStateOf(prefs.getInt("request_timeout_sec", 60)) }
+    var requestRetries by remember { mutableIntStateOf(prefs.getInt("request_retries", 2)) }
+    var thinkingEnabled by remember { mutableStateOf(prefs.getBoolean("thinking_enabled", true)) }
+    var hooksStrictMode by remember { mutableStateOf(prefs.getBoolean("hooks_strict_mode", true)) }
+    var webSearchEnabled by remember { mutableStateOf(prefs.getBoolean("web_search_enabled", true)) }
+    var mcpEnabled by remember { mutableStateOf(prefs.getBoolean("mcp_enabled", true)) }
+    var agentToolsEnabled by remember { mutableStateOf(prefs.getBoolean("agent_tools_enabled", true)) }
+    var subagentDefaultModel by remember { mutableStateOf(prefs.getString("subagent_default_model", "padrão") ?: "padrão") }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -356,6 +373,122 @@ fun SettingsScreen(
                 }
             }
 
+            // Seção: TermAI config (paridade com o programa TermAI)
+            item(key = "section_termai_config") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "TermAI config",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TermAiCardContainer(useLowSurface = true) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            TermAiConfigToggleRow(
+                                title = "Memory Flush",
+                                subtitle = if (memoryFlushEnabled) "Ativo · a cada ${memoryFlushInterval} min" else "Desativado",
+                                checked = memoryFlushEnabled,
+                                onCheckedChange = {
+                                    memoryFlushEnabled = it
+                                    prefs.edit().putBoolean("memory_flush_enabled", it).apply()
+                                },
+                                onCycle = {
+                                    val next = when (memoryFlushInterval) { 5 -> 15; 15 -> 30; else -> 5 }
+                                    memoryFlushInterval = next
+                                    prefs.edit().putInt("memory_flush_interval", next).apply()
+                                },
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            TermAiConfigValueRow(
+                                title = "Requisições",
+                                subtitle = "Timeout ${requestTimeoutSec}s · ${requestRetries} tentativas (toque p/ alternar)",
+                                onClick = {
+                                    val nextT = when (requestTimeoutSec) { 30 -> 60; 60 -> 120; else -> 30 }
+                                    val nextR = when (requestRetries) { 1 -> 2; 2 -> 3; else -> 1 }
+                                    requestTimeoutSec = nextT
+                                    requestRetries = nextR
+                                    prefs.edit().putInt("request_timeout_sec", nextT).putInt("request_retries", nextR).apply()
+                                },
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            TermAiConfigToggleRow(
+                                title = "Raciocínio",
+                                subtitle = "Thinking protocol durante as respostas",
+                                checked = thinkingEnabled,
+                                onCheckedChange = {
+                                    thinkingEnabled = it
+                                    prefs.edit().putBoolean("thinking_enabled", it).apply()
+                                },
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            TermAiConfigToggleRow(
+                                title = "Hooks",
+                                subtitle = if (hooksStrictMode) "Permissões e limites estritos" else "Permissões relaxadas",
+                                checked = hooksStrictMode,
+                                onCheckedChange = {
+                                    hooksStrictMode = it
+                                    prefs.edit().putBoolean("hooks_strict_mode", it).apply()
+                                },
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            TermAiConfigValueRow(
+                                title = "Skills",
+                                subtitle = "Instalar, remover e gerenciar habilidades no TermAI",
+                                onClick = { },
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            TermAiConfigToggleRow(
+                                title = "Pesquisa Web",
+                                subtitle = "Busca na web via Google",
+                                checked = webSearchEnabled,
+                                onCheckedChange = {
+                                    webSearchEnabled = it
+                                    prefs.edit().putBoolean("web_search_enabled", it).apply()
+                                },
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            TermAiConfigToggleRow(
+                                title = "Conectores",
+                                subtitle = "MCP Server, Claude.ai e integrações",
+                                checked = mcpEnabled,
+                                onCheckedChange = {
+                                    mcpEnabled = it
+                                    prefs.edit().putBoolean("mcp_enabled", it).apply()
+                                },
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            TermAiConfigToggleRow(
+                                title = "Tools",
+                                subtitle = "Ativar ou desativar ferramentas por agente",
+                                checked = agentToolsEnabled,
+                                onCheckedChange = {
+                                    agentToolsEnabled = it
+                                    prefs.edit().putBoolean("agent_tools_enabled", it).apply()
+                                },
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            TermAiConfigValueRow(
+                                title = "Subagentes",
+                                subtitle = "Modelo default: $subagentDefaultModel · fallbacks (toque p/ alternar)",
+                                onClick = {
+                                    val next = when (subagentDefaultModel) {
+                                        "padrão" -> "rápido"
+                                        "rápido" -> "econômico"
+                                        else -> "padrão"
+                                    }
+                                    subagentDefaultModel = next
+                                    prefs.edit().putString("subagent_default_model", next).apply()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
             // Seção: Cache e aplicativo
             item(key = "section_storage") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -529,6 +662,80 @@ private fun SecondarySettingsButton(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
+        )
+    }
+}
+
+
+@Composable
+private fun TermAiConfigToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onCycle: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable { if (onCycle != null && checked) onCycle() else onCheckedChange(!checked) },
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = TermAiTheme.semanticColors.onAccent,
+                checkedTrackColor = TermAiTheme.semanticColors.accent,
+                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                uncheckedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun TermAiConfigValueRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

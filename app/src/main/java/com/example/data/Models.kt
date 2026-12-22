@@ -91,6 +91,7 @@ sealed interface ChatItem {
         val toolName: String = "",
         val detail: String = "",
         val output: String = "",
+        val isSuccess: Boolean? = null,
     ) : ChatItem
 
     @Immutable

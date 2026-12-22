@@ -4,5 +4,5 @@
         android:width="108dp"
         android:height="108dp"
         android:drawable="@drawable/ic_termai_launcher_fg"
-        android:gravity="center" />
+        android:gravity="fill" />
 </layer-list>

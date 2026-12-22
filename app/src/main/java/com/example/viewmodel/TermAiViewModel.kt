@@ -652,10 +652,11 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                         val toolItem = ChatItem.ToolExecution(
                             id = "t_${UUID.randomUUID().toString().take(8)}",
                             iconType = TermaiApi.iconForTool(event.name),
-                            commandText = "usou ${event.name}",
+                            commandText = if (event.detail.isNotBlank()) "${event.name} ${event.detail}" else "usou ${event.name}",
                             toolName = event.name,
                             detail = event.detail,
                             output = event.output,
+                            isSuccess = event.isSuccess,
                         )
                         updateSession(sessionId) { s ->
                             val acked = s.messages.map { item ->
