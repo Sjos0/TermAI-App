@@ -51,7 +51,9 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.FontSizeOption
+import com.example.data.RemoteConfigState
 import com.example.data.SettingsState
+import org.json.JSONObject
 import com.example.data.TermaiNotifications
 import com.example.ui.components.TermAiCardContainer
 import com.example.ui.components.TermAiTopBar
@@ -373,120 +375,14 @@ fun SettingsScreen(
                 }
             }
 
-            // Seção: TermAI config (paridade com o programa TermAI)
+            // Seção: TermAI config (sincronizado ao vivo com a VPS)
             item(key = "section_termai_config") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "TermAI config",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TermAiCardContainer(useLowSurface = true) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            TermAiConfigToggleRow(
-                                title = "Memory Flush",
-                                subtitle = if (memoryFlushEnabled) "Ativo · a cada ${memoryFlushInterval} min" else "Desativado",
-                                checked = memoryFlushEnabled,
-                                onCheckedChange = {
-                                    memoryFlushEnabled = it
-                                    prefs.edit().putBoolean("memory_flush_enabled", it).apply()
-                                },
-                                onCycle = {
-                                    val next = when (memoryFlushInterval) { 5 -> 15; 15 -> 30; else -> 5 }
-                                    memoryFlushInterval = next
-                                    prefs.edit().putInt("memory_flush_interval", next).apply()
-                                },
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                            TermAiConfigValueRow(
-                                title = "Requisições",
-                                subtitle = "Timeout ${requestTimeoutSec}s · ${requestRetries} tentativas (toque p/ alternar)",
-                                onClick = {
-                                    val nextT = when (requestTimeoutSec) { 30 -> 60; 60 -> 120; else -> 30 }
-                                    val nextR = when (requestRetries) { 1 -> 2; 2 -> 3; else -> 1 }
-                                    requestTimeoutSec = nextT
-                                    requestRetries = nextR
-                                    prefs.edit().putInt("request_timeout_sec", nextT).putInt("request_retries", nextR).apply()
-                                },
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                            TermAiConfigToggleRow(
-                                title = "Raciocínio",
-                                subtitle = "Thinking protocol durante as respostas",
-                                checked = thinkingEnabled,
-                                onCheckedChange = {
-                                    thinkingEnabled = it
-                                    prefs.edit().putBoolean("thinking_enabled", it).apply()
-                                },
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                            TermAiConfigToggleRow(
-                                title = "Hooks",
-                                subtitle = if (hooksStrictMode) "Permissões e limites estritos" else "Permissões relaxadas",
-                                checked = hooksStrictMode,
-                                onCheckedChange = {
-                                    hooksStrictMode = it
-                                    prefs.edit().putBoolean("hooks_strict_mode", it).apply()
-                                },
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                            TermAiConfigValueRow(
-                                title = "Skills",
-                                subtitle = "Instalar, remover e gerenciar habilidades no TermAI",
-                                onClick = { },
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                            TermAiConfigToggleRow(
-                                title = "Pesquisa Web",
-                                subtitle = "Busca na web via Google",
-                                checked = webSearchEnabled,
-                                onCheckedChange = {
-                                    webSearchEnabled = it
-                                    prefs.edit().putBoolean("web_search_enabled", it).apply()
-                                },
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                            TermAiConfigToggleRow(
-                                title = "Conectores",
-                                subtitle = "MCP Server, Claude.ai e integrações",
-                                checked = mcpEnabled,
-                                onCheckedChange = {
-                                    mcpEnabled = it
-                                    prefs.edit().putBoolean("mcp_enabled", it).apply()
-                                },
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                            TermAiConfigToggleRow(
-                                title = "Tools",
-                                subtitle = "Ativar ou desativar ferramentas por agente",
-                                checked = agentToolsEnabled,
-                                onCheckedChange = {
-                                    agentToolsEnabled = it
-                                    prefs.edit().putBoolean("agent_tools_enabled", it).apply()
-                                },
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                            TermAiConfigValueRow(
-                                title = "Subagentes",
-                                subtitle = "Modelo default: $subagentDefaultModel · fallbacks (toque p/ alternar)",
-                                onClick = {
-                                    val next = when (subagentDefaultModel) {
-                                        "padrão" -> "rápido"
-                                        "rápido" -> "econômico"
-                                        else -> "padrão"
-                                    }
-                                    subagentDefaultModel = next
-                                    prefs.edit().putString("subagent_default_model", next).apply()
-                                },
-                            )
-                        }
-                    }
-                }
+                TermAiConfigSection(
+                    state = remoteConfigState,
+                    onRefresh = onRefreshRemoteConfig,
+                    onUpdate = onUpdateRemoteConfig,
+                    onClearFeedback = onClearRemoteConfigFeedback,
+                )
             }
 
             // Seção: Cache e aplicativo

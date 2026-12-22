@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import okhttp3.Call
 
 class TermAiViewModel @JvmOverloads constructor(application: Application, gatewayConnectionApi: GatewayConnectionApi? = null, tokenStorage: TokenStorage? = null) : AndroidViewModel(application) {
@@ -983,6 +984,79 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                     }
                 }
             }
+        }
+    }
+
+    fun loadRemoteConfig() {
+        val conn = _uiState.value.connection
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) return
+        if (_uiState.value.remoteConfig.isLoading) return
+        _uiState.update {
+            it.copy(remoteConfig = it.remoteConfig.copy(isLoading = true, errorMessage = null))
+        }
+        viewModelScope.launch {
+            when (val res = api.getConfig(conn.serverUrl, conn.accessToken)) {
+                is TermaiApi.Result.Success -> _uiState.update {
+                    it.copy(
+                        remoteConfig = it.remoteConfig.copy(
+                            config = res.value,
+                            isLoading = false,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+                is TermaiApi.Result.Error -> _uiState.update {
+                    it.copy(
+                        remoteConfig = it.remoteConfig.copy(
+                            isLoading = false,
+                            errorMessage = res.message,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateRemoteConfig(payload: JSONObject, successMessage: String = "Salvo no TermAI da VPS") {
+        val conn = _uiState.value.connection
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) return
+        _uiState.update {
+            it.copy(
+                remoteConfig = it.remoteConfig.copy(
+                    isSaving = true,
+                    errorMessage = null,
+                    feedbackMessage = null,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            when (val res = api.updateConfig(conn.serverUrl, conn.accessToken, payload)) {
+                is TermaiApi.Result.Success -> _uiState.update {
+                    it.copy(
+                        remoteConfig = it.remoteConfig.copy(
+                            config = res.value,
+                            isSaving = false,
+                            errorMessage = null,
+                            feedbackMessage = successMessage,
+                        ),
+                    )
+                }
+                is TermaiApi.Result.Error -> _uiState.update {
+                    it.copy(
+                        remoteConfig = it.remoteConfig.copy(
+                            isSaving = false,
+                            errorMessage = res.message,
+                            feedbackMessage = null,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearRemoteConfigFeedback() {
+        _uiState.update {
+            it.copy(remoteConfig = it.remoteConfig.copy(feedbackMessage = null, errorMessage = null))
         }
     }
 

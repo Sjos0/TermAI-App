@@ -422,6 +422,30 @@ class TermaiApi(
             }
         }
 
+    suspend fun getConfig(baseUrl: String, token: String): Result<RemoteTermAiConfig> =
+        executeJson(
+            baseUrl = baseUrl,
+            path = "/config",
+            token = token,
+            method = "GET",
+            body = null,
+            parser = { body, _ -> parseRemoteConfig(body) },
+        )
+
+    suspend fun updateConfig(
+        baseUrl: String,
+        token: String,
+        payload: JSONObject,
+    ): Result<RemoteTermAiConfig> =
+        executeJson(
+            baseUrl = baseUrl,
+            path = "/config",
+            token = token,
+            method = "POST",
+            body = payload.toString(),
+            parser = { body, _ -> parseRemoteConfig(body) },
+        )
+
     suspend fun setPrimaryModel(
         baseUrl: String,
         token: String,
@@ -1126,6 +1150,253 @@ class TermaiApi(
             }
             return trimmed.take(12)
         }
+
+        internal fun parseRemoteConfig(body: String): RemoteTermAiConfig {
+            val root = parseObjectOrEmpty(body)
+            val flushObj = root.optJSONObject("flush") ?: JSONObject()
+            val reqObj = root.optJSONObject("request") ?: JSONObject()
+            val thinkObj = root.optJSONObject("thinking") ?: JSONObject()
+            val hooksObj = root.optJSONObject("hooks") ?: JSONObject()
+            val skillsObj = root.optJSONObject("skills") ?: JSONObject()
+            val webObj = root.optJSONObject("web_tools") ?: JSONObject()
+            val connObj = root.optJSONObject("connectors") ?: JSONObject()
+            val toolsObj = root.optJSONObject("tools") ?: JSONObject()
+            val subObj = root.optJSONObject("subagents") ?: JSONObject()
+
+            val perms = buildList {
+                val arr = hooksObj.optJSONArray("permissions") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val name = o.optString("name").trim()
+                    if (name.isNotEmpty()) {
+                        add(ToolPermissionItem(name = name, status = o.optString("status", "ask")))
+                    }
+                }
+            }
+            val bashPatterns = jsonStringList(hooksObj.optJSONArray("bash_patterns"))
+            val globalSkills = parseSkillItems(skillsObj.optJSONArray("global"))
+            val installedSkills = parseSkillItems(skillsObj.optJSONArray("installed"))
+            val fallbackChain = jsonStringList(webObj.optJSONArray("fallback_chain")).ifEmpty {
+                listOf("duckduckgo_search", "tavily_search", "google_grounding")
+            }
+            val toolItems = buildList {
+                val arr = toolsObj.optJSONArray("items") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val name = o.optString("name").trim()
+                    if (name.isNotEmpty()) {
+                        add(
+                            AgentToolItem(
+                                name = name,
+                                description = o.optString("description", ""),
+                                enabled = o.optBoolean("enabled", true),
+                            ),
+                        )
+                    }
+                }
+            }
+            val subFallbacks = jsonStringList(subObj.optJSONArray("fallbacks"))
+            val availableModels = buildList {
+                val arr = root.optJSONArray("available_models") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val ref = o.optString("ref").trim()
+                    if (ref.isNotEmpty()) {
+                        add(
+                            AvailableModelItem(
+                                ref = ref,
+                                provider = o.optString("provider", ""),
+                                id = o.optString("id", ref),
+                            ),
+                        )
+                    }
+                }
+            }
+
+            return RemoteTermAiConfig(
+                flush = FlushConfig(
+                    enabled = flushObj.optBoolean("enabled", true),
+                    tokens = flushObj.optInt("tokens", 40000),
+                    minTokens = flushObj.optInt("min_tokens", 5000),
+                    defaultTokens = flushObj.optInt("default_tokens", 40000),
+                ),
+                request = RequestConfig(
+                    timeout = reqObj.optInt("timeout", 180),
+                    idleTimeout = reqObj.optInt("idle_timeout", 30),
+                    maxRetries = reqObj.optInt("max_retries", 10),
+                    retryMode = reqObj.optString("retry_mode", "exponential"),
+                    retryMax = reqObj.optInt("retry_max", 30),
+                    retryStatic = reqObj.optInt("retry_static", 5),
+                    mode = reqObj.optString("mode", "stream"),
+                    waitTimeout = reqObj.optInt("wait_timeout", 25),
+                    reasoningEffort = reqObj.optString("reasoning_effort", "medium"),
+                    fallbackTransparency = reqObj.optBoolean("fallback_transparency", false),
+                ),
+                thinking = ThinkingConfig(
+                    enabled = thinkObj.optBoolean("enabled", false),
+                    effort = thinkObj.optString("effort", "medium"),
+                    mode = thinkObj.optString("mode", "expanded"),
+                ),
+                hooks = HooksConfig(
+                    maxToolRetries = hooksObj.optInt("max_tool_retries", 3),
+                    maxIter = hooksObj.optInt("max_iter", 20),
+                    permissions = perms,
+                    bashPatterns = bashPatterns,
+                ),
+                skills = SkillsConfig(
+                    agentName = skillsObj.optString("agent_name", "main"),
+                    global = globalSkills,
+                    installed = installedSkills,
+                ),
+                webTools = WebToolsConfig(
+                    enabled = webObj.optBoolean("enabled", false),
+                    provider = webObj.optString("provider", "google_grounding"),
+                    fallbackEnabled = webObj.optBoolean("fallback_enabled", false),
+                    fallbackChain = fallbackChain,
+                    hasGoogleKey = webObj.optBoolean("has_google_key", false),
+                    googleKeyMasked = webObj.optString("google_key_masked", ""),
+                    hasTavilyKey = webObj.optBoolean("has_tavily_key", false),
+                    tavilyKeyMasked = webObj.optString("tavily_key_masked", ""),
+                ),
+                connectors = ConnectorsStatus(
+                    status = connObj.optString("status", "in_development"),
+                    label = connObj.optString("label", "Em desenvolvimento"),
+                    detail = connObj.optString("detail", ""),
+                ),
+                tools = AgentToolsConfig(
+                    agentName = toolsObj.optString("agent_name", "main"),
+                    items = toolItems,
+                ),
+                subagents = SubagentsConfig(
+                    primary = subObj.optString("primary", ""),
+                    fallbacks = subFallbacks,
+                ),
+                availableModels = availableModels,
+            )
+        }
+
+        private fun parseSkillItems(arr: JSONArray?): List<SkillItem> = buildList {
+            if (arr == null) return@buildList
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name").trim()
+                if (name.isNotEmpty()) {
+                    add(SkillItem(name = name, description = o.optString("description", "")))
+                }
+            }
+        }
+
+        private fun jsonStringList(arr: JSONArray?): List<String> = buildList {
+            if (arr == null) return@buildList
+            for (i in 0 until arr.length()) {
+                val v = arr.optString(i).trim()
+                if (v.isNotEmpty()) add(v)
+            }
+        }
+
+        fun buildFlushPayload(enabled: Boolean? = null, tokens: Int? = null): JSONObject =
+            JSONObject().apply {
+                put("section", "flush")
+                if (enabled != null) put("enabled", enabled)
+                if (tokens != null) put("tokens", tokens)
+            }
+
+        fun buildRequestPayload(config: RequestConfig): JSONObject =
+            JSONObject().apply {
+                put("section", "request")
+                put("timeout", config.timeout)
+                put("idle_timeout", config.idleTimeout)
+                put("max_retries", config.maxRetries)
+                put("retry_mode", config.retryMode)
+                put("retry_max", config.retryMax)
+                put("retry_static", config.retryStatic)
+                put("mode", config.mode)
+                put("wait_timeout", config.waitTimeout)
+                put("reasoning_effort", config.reasoningEffort)
+                put("fallback_transparency", config.fallbackTransparency)
+            }
+
+        fun buildThinkingPayload(
+            enabled: Boolean? = null,
+            effort: String? = null,
+            mode: String? = null,
+        ): JSONObject = JSONObject().apply {
+            put("section", "thinking")
+            if (enabled != null) put("enabled", enabled)
+            if (effort != null) put("effort", effort)
+            if (mode != null) put("mode", mode)
+        }
+
+        fun buildHooksPayload(maxToolRetries: Int? = null, maxIter: Int? = null): JSONObject =
+            JSONObject().apply {
+                put("section", "hooks")
+                if (maxToolRetries != null) put("max_tool_retries", maxToolRetries)
+                if (maxIter != null) put("max_iter", maxIter)
+            }
+
+        fun buildPermissionSetPayload(tool: String, status: String): JSONObject =
+            JSONObject().apply {
+                put("section", "permissions")
+                put("action", "set")
+                put("tool", tool)
+                put("status", status)
+            }
+
+        fun buildPermissionAllowAllPayload(): JSONObject =
+            JSONObject().apply {
+                put("section", "permissions")
+                put("action", "allow_all")
+            }
+
+        fun buildBashPatternPayload(action: String, pattern: String? = null): JSONObject =
+            JSONObject().apply {
+                put("section", "bash_patterns")
+                put("action", action)
+                if (!pattern.isNullOrBlank()) put("pattern", pattern.trim())
+            }
+
+        fun buildSkillPayload(action: String, name: String): JSONObject =
+            JSONObject().apply {
+                put("section", "skills")
+                put("action", action)
+                put("name", name.trim())
+            }
+
+        fun buildWebToolsPayload(
+            enabled: Boolean? = null,
+            provider: String? = null,
+            fallbackEnabled: Boolean? = null,
+            fallbackChain: List<String>? = null,
+            googleKey: String? = null,
+            tavilyKey: String? = null,
+            clearGoogleKey: Boolean = false,
+            clearTavilyKey: Boolean = false,
+        ): JSONObject = JSONObject().apply {
+            put("section", "web_tools")
+            if (enabled != null) put("enabled", enabled)
+            if (provider != null) put("provider", provider)
+            if (fallbackEnabled != null) put("fallback_enabled", fallbackEnabled)
+            if (fallbackChain != null) put("fallback_chain", JSONArray(fallbackChain))
+            if (!googleKey.isNullOrBlank()) put("google_grounding_key", googleKey.trim())
+            if (!tavilyKey.isNullOrBlank()) put("tavily_key", tavilyKey.trim())
+            if (clearGoogleKey) put("clear_google_key", true)
+            if (clearTavilyKey) put("clear_tavily_key", true)
+        }
+
+        fun buildToolTogglePayload(name: String, enabled: Boolean): JSONObject =
+            JSONObject().apply {
+                put("section", "tools")
+                put("action", "set")
+                put("name", name)
+                put("enabled", enabled)
+            }
+
+        fun buildSubagentsPayload(primary: String, fallbacks: List<String>): JSONObject =
+            JSONObject().apply {
+                put("section", "subagents")
+                put("primary", primary.trim())
+                put("fallbacks", JSONArray(fallbacks.map { it.trim() }.filter { it.isNotEmpty() }))
+            }
 
         private fun parseObjectOrEmpty(body: String): JSONObject =
             runCatching { JSONObject(body.ifBlank { "{}" }) }.getOrDefault(JSONObject())

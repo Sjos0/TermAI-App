@@ -304,6 +304,10 @@ private fun MainShellContainer(
                             onSelectFontSize = viewModel::selectFontSize,
                             onClearCache = viewModel::clearCache,
                             onCheckUpdates = onCheckUpdates,
+                            remoteConfigState = uiState.remoteConfig,
+                            onRefreshRemoteConfig = viewModel::loadRemoteConfig,
+                            onUpdateRemoteConfig = viewModel::updateRemoteConfig,
+                            onClearRemoteConfigFeedback = viewModel::clearRemoteConfigFeedback,
                         )
                     }
                 }
