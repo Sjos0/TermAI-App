@@ -230,9 +230,9 @@ fun BasicMarkdownText(
     }
 }
 
-private val HEADING_REGEX = Regex("^(#{1,6})\s+(.*)$")
-private val ORDERED_LIST_REGEX = Regex("^(\d+\.)\s+(.*)$")
-private val RULE_REGEX = Regex("^([-*_])\1{2,}\s*$")
+private val HEADING_REGEX = Regex("""^(#{1,6})\s+(.*)$""")
+private val ORDERED_LIST_REGEX = Regex("""^(\d+\.)\s+(.*)$""")
+private val RULE_REGEX = Regex("""^([-*_])\1{2,}\s*$""")
 
 private fun parseMarkdownBlocks(input: String): List<MdBlock> {
     if (input.isEmpty()) return emptyList()
