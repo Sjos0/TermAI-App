@@ -239,6 +239,6 @@ class RemoteConfigTest {
             TermaiApi.buildFlushPayload(tokens = 100),
         )
         assertTrue(res is TermaiApi.Result.Error)
-        assertEquals(400, (res as TermaiApi.Result.Error).code)
+        assertEquals(400, (res as TermaiApi.Result.Error).httpCode)
     }
 }
