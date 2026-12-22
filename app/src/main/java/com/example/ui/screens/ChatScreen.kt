@@ -409,56 +409,6 @@ fun ChatScreen(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    AnimatedVisibility(visible = isGenerating) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("generating_status_bar"),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.chat_generating_bar),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Button(
-                                    onClick = onStopClick,
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("stop_generation_button"),
-                                ) {
-                                    Icon(
-                                        imageVector = TermAiIcons.Stop,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = stringResource(R.string.chat_stop_button),
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -500,25 +450,34 @@ fun ChatScreen(
                         )
                         val canSend = draftText.isNotBlank() && session.status != SessionStatus.WAITING_APPROVAL
                         Surface(
-                            onClick = onSendClick,
-                            enabled = canSend,
+                            onClick = if (isGenerating) onStopClick else onSendClick,
+                            enabled = isGenerating || canSend,
                             shape = CircleShape,
-                            color = if (canSend) {
-                                TermAiTheme.semanticColors.accent
-                            } else {
-                                TermAiTheme.semanticColors.accent.copy(alpha = 0.55f)
+                            color = when {
+                                isGenerating -> Color(0xFFDC2626)
+                                canSend -> TermAiTheme.semanticColors.accent
+                                else -> TermAiTheme.semanticColors.accent.copy(alpha = 0.55f)
                             },
-                            contentColor = TermAiTheme.semanticColors.onAccent,
+                            contentColor = Color.White,
                             modifier = Modifier
                                 .size(48.dp)
-                                .testTag("chat_send_button"),
+                                .testTag(if (isGenerating) "stop_generation_button" else "chat_send_button"),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = TermAiIcons.ArrowUpward,
-                                    contentDescription = stringResource(R.string.chat_send_cd),
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                if (isGenerating) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(Color.White),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = TermAiIcons.ArrowUpward,
+                                        contentDescription = stringResource(R.string.chat_send_cd),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }

@@ -554,13 +554,27 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                 delay(700L)
                 if (!phaseReceivedFromServer && !assistantCreated) {
                     updateSession(sessionId) { s ->
-                        if (s.status == SessionStatus.GENERATING) s.copy(thinkingPhase = "Requisitando") else s
+                        val acked = s.messages.map { item ->
+                            if (item.id == userMsgId && item is ChatItem.UserMessage && item.sendState == MessageSendState.SENDING) {
+                                item.copy(sendState = MessageSendState.SENT, errorMessage = null)
+                            } else {
+                                item
+                            }
+                        }
+                        if (s.status == SessionStatus.GENERATING) s.copy(thinkingPhase = "Requisitando", messages = acked) else s.copy(messages = acked)
                     }
                 }
                 delay(900L)
                 if (!phaseReceivedFromServer && !assistantCreated) {
                     updateSession(sessionId) { s ->
-                        if (s.status == SessionStatus.GENERATING) s.copy(thinkingPhase = "Pensando") else s
+                        val acked = s.messages.map { item ->
+                            if (item.id == userMsgId && item is ChatItem.UserMessage && item.sendState == MessageSendState.SENDING) {
+                                item.copy(sendState = MessageSendState.SENT, errorMessage = null)
+                            } else {
+                                item
+                            }
+                        }
+                        if (s.status == SessionStatus.GENERATING) s.copy(thinkingPhase = "Pensando", messages = acked) else s.copy(messages = acked)
                     }
                 }
             }
@@ -576,10 +590,17 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                         phaseReceivedFromServer = true
                         phaseJob.cancel()
                         updateSession(sessionId) { s ->
+                            val acked = s.messages.map { item ->
+                                if (item.id == userMsgId && item is ChatItem.UserMessage && item.sendState == MessageSendState.SENDING) {
+                                    item.copy(sendState = MessageSendState.SENT, errorMessage = null)
+                                } else {
+                                    item
+                                }
+                            }
                             if (s.status == SessionStatus.GENERATING) {
-                                s.copy(thinkingPhase = event.phase)
+                                s.copy(thinkingPhase = event.phase, messages = acked)
                             } else {
-                                s
+                                s.copy(messages = acked)
                             }
                         }
                     }

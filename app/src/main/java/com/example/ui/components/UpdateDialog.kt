@@ -139,7 +139,7 @@ fun UpdateDialog(
                 text = {
                     Text(
                         "Para instalar a atualização v${state.release.versionName} sem abrir o navegador, " +
-                            "permita que o TermAI Remoto instale aplicativos de fontes desconhecidas. " +
+                            "permita que o TermAI instale aplicativos de fontes desconhecidas. " +
                             "Ao voltar, a instalação continuará automaticamente.",
                     )
                 },

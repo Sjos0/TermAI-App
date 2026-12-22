@@ -1,8 +1,8 @@
 <resources>
-    <string name="app_name">TermAI Remoto</string>
+    <string name="app_name">TermAI</string>
     <string name="app_subtitle">Controle remoto para agente de IA</string>
     <string name="app_protocol">Protocolo HTTP/SSE</string>
-    <string name="github_releases_url">https://github.com/fariassamuel/termai-remoto/releases</string>
+    <string name="github_releases_url">https://github.com/Sjos0/TermAI-App/releases</string>
 
     <!-- Navegação -->
     <string name="nav_conversations">Conversas</string>

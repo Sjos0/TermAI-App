@@ -224,7 +224,7 @@ class AppUpdateManager(
     }
 
     companion object {
-        const val LATEST_RELEASE_URL = "https://api.github.com/repos/Sjos0/termai-remoto/releases/latest"
+        const val LATEST_RELEASE_URL = "https://api.github.com/repos/Sjos0/TermAI-App/releases/latest"
         const val DEFAULT_ASSET_NAME = "termai-remoto.apk"
         const val UPDATES_DIR = "updates"
         const val APK_MIME_TYPE = "application/vnd.android.package-archive"

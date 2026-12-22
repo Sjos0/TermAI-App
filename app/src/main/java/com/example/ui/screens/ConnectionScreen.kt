@@ -483,7 +483,7 @@ fun ConnectionScreen(
                             )
                         }
                         Text(
-                            text = "TermAI Remoto v${BuildConfig.VERSION_NAME}",
+                            text = "TermAI v${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
