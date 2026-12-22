@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.SourceCodeProFontFamily
 import com.example.ui.theme.TermAiTheme
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.BorderStroke
 
 private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
