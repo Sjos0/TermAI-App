@@ -215,7 +215,7 @@ class RemoteConfigTest {
         assertTrue(postRes is TermaiApi.Result.Success)
         assertEquals("/config", capturedPath)
         assertEquals("POST", capturedMethod)
-        assertEquals(50, (postRes as TermaiApi.Result.Success).value.hooks.maxIter)
+        assertEquals(50, (postRes as TermaiApi.Result.Success).data.hooks.maxIter)
     }
 
     @Test

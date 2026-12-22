@@ -423,28 +423,29 @@ class TermaiApi(
         }
 
     suspend fun getConfig(baseUrl: String, token: String): Result<RemoteTermAiConfig> =
-        executeJson(
-            baseUrl = baseUrl,
-            path = "/config",
-            token = token,
-            method = "GET",
-            body = null,
-            parser = { body, _ -> parseRemoteConfig(body) },
-        )
+        withContext(Dispatchers.IO) {
+            val cleanBase = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+            val req = requestBuilder("$cleanBase/config", token).get().build()
+            executeJson(req) { body ->
+                Result.Success(parseRemoteConfig(body))
+            }
+        }
 
     suspend fun updateConfig(
         baseUrl: String,
         token: String,
         payload: JSONObject,
     ): Result<RemoteTermAiConfig> =
-        executeJson(
-            baseUrl = baseUrl,
-            path = "/config",
-            token = token,
-            method = "POST",
-            body = payload.toString(),
-            parser = { body, _ -> parseRemoteConfig(body) },
-        )
+        withContext(Dispatchers.IO) {
+            val cleanBase = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+            val mediaType = "application/json; charset=utf-8".toMediaType()
+            val req = requestBuilder("$cleanBase/config", token)
+                .post(payload.toString().toRequestBody(mediaType))
+                .build()
+            executeJson(req) { body ->
+                Result.Success(parseRemoteConfig(body))
+            }
+        }
 
     suspend fun setPrimaryModel(
         baseUrl: String,

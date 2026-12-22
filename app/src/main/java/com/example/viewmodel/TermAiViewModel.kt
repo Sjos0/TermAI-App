@@ -999,7 +999,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                 is TermaiApi.Result.Success -> _uiState.update {
                     it.copy(
                         remoteConfig = it.remoteConfig.copy(
-                            config = res.value,
+                            config = res.data,
                             isLoading = false,
                             errorMessage = null,
                         ),
@@ -1034,7 +1034,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                 is TermaiApi.Result.Success -> _uiState.update {
                     it.copy(
                         remoteConfig = it.remoteConfig.copy(
-                            config = res.value,
+                            config = res.data,
                             isSaving = false,
                             errorMessage = null,
                             feedbackMessage = successMessage,

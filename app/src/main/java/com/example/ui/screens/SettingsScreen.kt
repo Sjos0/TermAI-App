@@ -72,6 +72,10 @@ fun SettingsScreen(
     onSelectFontSize: (FontSizeOption) -> Unit,
     onClearCache: () -> Unit,
     onCheckUpdates: (() -> Unit)? = null,
+    remoteConfigState: RemoteConfigState = RemoteConfigState(),
+    onRefreshRemoteConfig: () -> Unit = {},
+    onUpdateRemoteConfig: (JSONObject, String) -> Unit = { _, _ -> },
+    onClearRemoteConfigFeedback: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
