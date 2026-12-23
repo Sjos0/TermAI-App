@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12,3.5L13.75,8.4C13.99,9.07 14.52,9.6 15.19,9.84L20.1,11.6L15.19,13.36C14.52,13.6 13.99,14.13 13.75,14.8L12,19.7L10.25,14.8C10.01,14.13 9.48,13.6 8.81,13.36L3.9,11.6L8.81,9.84C9.48,9.6 10.01,9.07 10.25,8.4L12,3.5Z"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M18.6,5.4m-1.25,0a1.25,1.25 0,1 1,2.5 0a1.25,1.25 0,1 1,-2.5 0"
+        android:fillColor="#FFFFFF" />
+</vector>

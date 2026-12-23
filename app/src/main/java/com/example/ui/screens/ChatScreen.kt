@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -79,11 +80,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -118,9 +121,14 @@ fun ChatScreen(
     onStopClick: () -> Unit,
     onApproveClick: (String) -> Unit,
     onRejectClick: (String) -> Unit,
+    onMenuClick: (() -> Unit)? = null,
+    showStatusBarPadding: Boolean = true,
+    showNavigationBarPadding: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(onBack = onBackClick)
+    if (onMenuClick == null) {
+        BackHandler(onBack = onBackClick)
+    }
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -184,7 +192,7 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
-                    .windowInsetsPadding(WindowInsets.statusBars),
+                    .then(if (showStatusBarPadding) Modifier.windowInsetsPadding(WindowInsets.statusBars) else Modifier),
             ) {
                 Row(
                     modifier = Modifier
@@ -199,8 +207,8 @@ fun ChatScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(
-                            onClick = onBackClick,
-                            modifier = Modifier.testTag("chat_back_button"),
+                            onClick = onMenuClick ?: onBackClick,
+                            modifier = Modifier.testTag(if (onMenuClick != null) "chat_menu_button" else "chat_back_button"),
                         ) {
                             Surface(
                                 shape = CircleShape,
@@ -208,12 +216,21 @@ fun ChatScreen(
                                 modifier = Modifier.size(40.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = stringResource(R.string.chat_back_cd),
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                    if (onMenuClick != null) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_nav_sidebar),
+                                            contentDescription = stringResource(R.string.chat_menu_cd),
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = stringResource(R.string.chat_back_cd),
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -281,15 +298,34 @@ fun ChatScreen(
                         }
                     } else if (session.messages.isEmpty()) {
                         item(key = "empty_chat") {
-                            Text(
-                                text = stringResource(R.string.chat_empty_hint),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 40.dp),
-                            )
+                                    .fillParentMaxHeight(0.85f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.termai_mascot),
+                                    contentDescription = stringResource(R.string.app_name),
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(56.dp),
+                                )
+                                Spacer(modifier = Modifier.height(18.dp))
+                                Text(
+                                    text = stringResource(R.string.chat_welcome_title),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = stringResource(R.string.chat_welcome_subtitle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
                         }
                     } else {
                         items(
@@ -399,7 +435,7 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
-                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .then(if (showNavigationBarPadding) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier)
                     .imePadding(),
             ) {
                 HorizontalDivider(

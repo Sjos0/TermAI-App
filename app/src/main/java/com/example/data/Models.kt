@@ -9,9 +9,15 @@ sealed interface AppRoute {
 }
 
 enum class MainTab {
-    CONVERSATIONS,
+    CHAT,
     MODELS,
     SETTINGS,
+}
+
+enum class SessionSortOrder {
+    RECENT,
+    OLDEST,
+    TITLE_ASC,
 }
 
 enum class FontSizeOption(val scale: Float, val key: String) {
@@ -150,7 +156,9 @@ data class SettingsState(
 @Immutable
 data class TermAiUiState(
     val route: AppRoute = AppRoute.Connection(fromSettings = false),
-    val selectedTab: MainTab = MainTab.CONVERSATIONS,
+    val selectedTab: MainTab = MainTab.CHAT,
+    val activeSessionId: String? = null,
+    val sessionSortOrder: SessionSortOrder = SessionSortOrder.RECENT,
     val connection: ConnectionState = ConnectionState(),
     val settings: SettingsState = SettingsState(),
     val sessions: List<ChatSession> = emptyList(),
@@ -204,5 +212,6 @@ internal fun TermAiUiState.connectedToGateway(
     isOffline = false,
     offlineBannerMessage = null,
     route = AppRoute.MainShell,
-    selectedTab = MainTab.CONVERSATIONS,
+    selectedTab = MainTab.CHAT,
+    activeSessionId = null,
 )

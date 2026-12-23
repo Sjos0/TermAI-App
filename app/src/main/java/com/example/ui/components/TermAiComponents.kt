@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,8 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,99 +151,80 @@ fun TermAiBottomNavBar(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 36.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ClaudeBottomNavItem(
+                contentDescription = stringResource(R.string.nav_chat),
+                selected = selectedTab == MainTab.CHAT,
+                painter = painterResource(
+                    if (selectedTab == MainTab.CHAT) R.drawable.ic_nav_chat_filled else R.drawable.ic_nav_chat,
+                ),
+                testTag = "nav_tab_chat",
+                onClick = { onSelectTab(MainTab.CHAT) },
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BottomNavItem(
-                    label = stringResource(R.string.nav_conversations),
-                    selected = selectedTab == MainTab.CONVERSATIONS,
-                    selectedIcon = TermAiIcons.ChatBubble,
-                    unselectedIcon = TermAiIcons.ChatBubbleOutline,
-                    testTag = "nav_tab_conversations",
-                    onClick = { onSelectTab(MainTab.CONVERSATIONS) },
-                    modifier = Modifier.weight(1f),
-                )
-                BottomNavItem(
-                    label = stringResource(R.string.nav_models),
-                    selected = selectedTab == MainTab.MODELS,
-                    selectedIcon = TermAiIcons.SmartToy,
-                    unselectedIcon = TermAiIcons.SmartToy,
-                    testTag = "nav_tab_models",
-                    onClick = { onSelectTab(MainTab.MODELS) },
-                    modifier = Modifier.weight(1f),
-                )
-                BottomNavItem(
-                    label = stringResource(R.string.nav_settings),
-                    selected = selectedTab == MainTab.SETTINGS,
-                    selectedIcon = TermAiIcons.Tune,
-                    unselectedIcon = TermAiIcons.Tune,
-                    testTag = "nav_tab_settings",
-                    onClick = { onSelectTab(MainTab.SETTINGS) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            ClaudeBottomNavItem(
+                contentDescription = stringResource(R.string.nav_models),
+                selected = selectedTab == MainTab.MODELS,
+                painter = painterResource(
+                    if (selectedTab == MainTab.MODELS) R.drawable.ic_nav_models_filled else R.drawable.ic_nav_models,
+                ),
+                testTag = "nav_tab_models",
+                onClick = { onSelectTab(MainTab.MODELS) },
+            )
         }
     }
 }
 
 @Composable
-private fun BottomNavItem(
-    label: String,
+private fun ClaudeBottomNavItem(
+    contentDescription: String,
     selected: Boolean,
-    selectedIcon: ImageVector,
-    unselectedIcon: ImageVector,
+    painter: Painter,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val contentColor = if (selected) {
-        MaterialTheme.colorScheme.primary
+    val bgColor = if (selected) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        androidx.compose.ui.graphics.Color.Transparent
+    }
+    val tint = if (selected) {
+        MaterialTheme.colorScheme.onSurface
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     val interactionSource = remember { MutableInteractionSource() }
 
-    Column(
+    Box(
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .height(42.dp)
+            .width(68.dp)
+            .clip(CircleShape)
+            .background(bgColor)
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true),
                 role = Role.Tab,
                 onClick = onClick,
             )
-            .testTag(testTag)
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .testTag(testTag),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = if (selected) selectedIcon else unselectedIcon,
-            contentDescription = null,
-            tint = contentColor,
+            painter = painter,
+            contentDescription = contentDescription,
+            tint = tint,
             modifier = Modifier.size(22.dp),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = contentColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }

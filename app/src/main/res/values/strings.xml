@@ -103,4 +103,15 @@
     <string name="notif_channel_desc">Aviso opcional quando uma resposta longa termina</string>
     <string name="notif_reply_title">Resposta concluída</string>
     <string name="notif_reply_body">O TermAI terminou de responder em \"%1$s\".</string>
+    <string name="nav_chat">Chat</string>
+    <string name="chat_welcome_title">Em que posso ajudar hoje?</string>
+    <string name="chat_welcome_subtitle">Envie uma mensagem para começar</string>
+    <string name="drawer_recent">Recentes</string>
+    <string name="drawer_oldest">Mais antigas</string>
+    <string name="drawer_alpha">A–Z</string>
+    <string name="drawer_filter_cd">Filtrar conversas</string>
+    <string name="drawer_new_chat_cd">Nova conversa</string>
+    <string name="drawer_settings_cd">Configurações</string>
+    <string name="drawer_empty">Nenhuma conversa ainda</string>
+    <string name="chat_menu_cd">Abrir menu de conversas</string>
 </resources>

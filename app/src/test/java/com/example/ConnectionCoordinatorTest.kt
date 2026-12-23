@@ -300,7 +300,7 @@ class ConnectionCoordinatorTest {
         )
 
         assertEquals(AppRoute.MainShell, connected.route)
-        assertEquals(MainTab.CONVERSATIONS, connected.selectedTab)
+        assertEquals(MainTab.CHAT, connected.selectedTab)
         assertTrue(connected.connection.isConnected)
         assertEquals("bearer-issued-once", connected.connection.accessToken)
     }
@@ -501,7 +501,7 @@ class ConnectionCoordinatorTest {
         uiState.value = uiState.value.connectedToGateway(retry.serverUrl, retry.accessToken, retry.health)
 
         assertEquals(AppRoute.MainShell, uiState.value.route)
-        assertEquals(MainTab.CONVERSATIONS, uiState.value.selectedTab)
+        assertEquals(MainTab.CHAT, uiState.value.selectedTab)
         assertTrue(uiState.value.connection.isConnected)
         assertEquals("relay-code-bearer", uiState.value.connection.accessToken)
         assertEquals(1, api.relayCodePairCalls)

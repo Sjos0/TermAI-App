@@ -43,6 +43,13 @@ import com.example.data.UpdateUiState
 import com.example.ui.components.UpdateDialog
 import com.example.data.MainTab
 import com.example.data.TermAiUiState
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
+import com.example.data.ChatSession
+import com.example.data.SessionStatus
+import com.example.ui.components.TermAiDrawerContent
 import com.example.ui.components.TermAiBottomNavBar
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ConnectionScreen
@@ -246,77 +253,142 @@ private fun MainShellContainer(
     viewModel: TermAiViewModel,
     onCheckUpdates: () -> Unit = {},
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-        contentAlignment = Alignment.TopCenter,
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    BackHandler(enabled = drawerState.isOpen || uiState.selectedTab != MainTab.CHAT) {
+        if (drawerState.isOpen) {
+            scope.launch { drawerState.close() }
+        } else {
+            viewModel.selectTab(MainTab.CHAT)
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            TermAiDrawerContent(
+                sessions = uiState.sessions,
+                activeSessionId = uiState.activeSessionId,
+                sortOrder = uiState.sessionSortOrder,
+                onSelectSortOrder = viewModel::setSessionSortOrder,
+                onSessionClick = { id ->
+                    scope.launch { drawerState.close() }
+                    viewModel.openSession(id)
+                },
+                onNewChatClick = {
+                    scope.launch { drawerState.close() }
+                    viewModel.startNewDraftChat()
+                },
+                onSettingsClick = {
+                    scope.launch { drawerState.close() }
+                    viewModel.selectTab(MainTab.SETTINGS)
+                },
+            )
+        },
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 680.dp)
-                .windowInsetsPadding(WindowInsets.statusBars),
+                .background(MaterialTheme.colorScheme.surface),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            AnimatedContent(
-                targetState = uiState.selectedTab,
-                transitionSpec = {
-                    fadeIn(animationSpec = tween(150)) togetherWith fadeOut(animationSpec = tween(120))
-                },
-                label = "main_tab_transition",
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) { tab ->
-                when (tab) {
-                    MainTab.CONVERSATIONS -> {
-                        ConversationsScreen(
-                            sessions = uiState.sessions,
-                            isRefreshing = uiState.isRefreshingSessions,
-                            isCreatingSession = uiState.isCreatingSession,
-                            offlineBannerMessage = uiState.offlineBannerMessage,
-                            lastSyncTime = uiState.lastSyncTime,
-                            onRefresh = viewModel::refreshSessions,
-                            onNewChatClick = viewModel::createNewConversation,
-                            onSessionClick = viewModel::openSession,
-                        )
-                    }
+                    .fillMaxSize()
+                    .widthIn(max = 680.dp)
+                    .windowInsetsPadding(WindowInsets.statusBars),
+            ) {
+                AnimatedContent(
+                    targetState = uiState.selectedTab,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(150)) togetherWith fadeOut(animationSpec = tween(120))
+                    },
+                    label = "main_tab_transition",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) { tab ->
+                    when (tab) {
+                        MainTab.CHAT -> {
+                            val activeSession = uiState.activeSessionId?.let { uiState.sessionById(it) }
+                                ?: ChatSession(
+                                    id = "draft_local",
+                                    title = "TermAI",
+                                    preview = "",
+                                    timestampLabel = "",
+                                    status = if (uiState.isCreatingSession) SessionStatus.GENERATING else SessionStatus.IDLE,
+                                    messages = emptyList(),
+                                )
+                            ChatScreen(
+                                session = activeSession,
+                                selectedModelName = uiState.selectedModel?.name ?: "TermAI",
+                                draftText = uiState.chatDraft,
+                                isLoadingMessages = uiState.isLoadingMessages && uiState.activeSessionId != null,
+                                offlineBannerMessage = uiState.offlineBannerMessage,
+                                onBackClick = {},
+                                onMenuClick = { scope.launch { drawerState.open() } },
+                                showStatusBarPadding = false,
+                                showNavigationBarPadding = false,
+                                onDraftChange = viewModel::updateChatDraft,
+                                onSendClick = { viewModel.sendDraftMessage() },
+                                onRetrySendClick = { msgId ->
+                                    uiState.activeSessionId?.let { viewModel.retryMessage(it, msgId) }
+                                },
+                                onStopClick = {
+                                    uiState.activeSessionId?.let { viewModel.stopGeneration(it) }
+                                },
+                                onApproveClick = { approvalId ->
+                                    uiState.activeSessionId?.let {
+                                        viewModel.resolveApproval(it, approvalId, approved = true)
+                                    }
+                                },
+                                onRejectClick = { approvalId ->
+                                    uiState.activeSessionId?.let {
+                                        viewModel.resolveApproval(it, approvalId, approved = false)
+                                    }
+                                },
+                            )
+                        }
 
-                    MainTab.MODELS -> {
-                        ModelsScreen(
-                            models = uiState.models,
-                            isLoading = uiState.isLoadingModels,
-                            errorMessage = uiState.modelsError,
-                            onSelectModel = viewModel::selectModel,
-                            onRetry = viewModel::loadModels,
-                        )
-                    }
+                        MainTab.MODELS -> {
+                            ModelsScreen(
+                                models = uiState.models,
+                                isLoading = uiState.isLoadingModels,
+                                errorMessage = uiState.modelsError,
+                                onSelectModel = viewModel::selectModel,
+                                onRetry = viewModel::loadModels,
+                            )
+                        }
 
-                    MainTab.SETTINGS -> {
-                        SettingsScreen(
-                            serverUrl = uiState.connection.serverUrl,
-                            maskedToken = uiState.maskedToken,
-                            settings = uiState.settings,
-                            onEditCredentials = viewModel::openConnectionEditor,
-                            onTestConnection = viewModel::testConnectionFromSettings,
-                            onToggleDarkTheme = viewModel::toggleDarkTheme,
-                            onToggleNotifications = viewModel::setNotificationsEnabled,
-                            onSelectFontSize = viewModel::selectFontSize,
-                            onClearCache = viewModel::clearCache,
-                            onCheckUpdates = onCheckUpdates,
-                            remoteConfigState = uiState.remoteConfig,
-                            onRefreshRemoteConfig = viewModel::loadRemoteConfig,
-                            onUpdateRemoteConfig = viewModel::updateRemoteConfig,
-                            onClearRemoteConfigFeedback = viewModel::clearRemoteConfigFeedback,
-                        )
+                        MainTab.SETTINGS -> {
+                            SettingsScreen(
+                                serverUrl = uiState.connection.serverUrl,
+                                maskedToken = uiState.maskedToken,
+                                settings = uiState.settings,
+                                onEditCredentials = viewModel::openConnectionEditor,
+                                onTestConnection = viewModel::testConnectionFromSettings,
+                                onToggleDarkTheme = viewModel::toggleDarkTheme,
+                                onToggleNotifications = viewModel::setNotificationsEnabled,
+                                onSelectFontSize = viewModel::selectFontSize,
+                                onClearCache = viewModel::clearCache,
+                                onCheckUpdates = onCheckUpdates,
+                                remoteConfigState = uiState.remoteConfig,
+                                onRefreshRemoteConfig = viewModel::loadRemoteConfig,
+                                onUpdateRemoteConfig = viewModel::updateRemoteConfig,
+                                onClearRemoteConfigFeedback = viewModel::clearRemoteConfigFeedback,
+                            )
+                        }
                     }
                 }
-            }
 
-            TermAiBottomNavBar(
-                selectedTab = uiState.selectedTab,
-                onSelectTab = viewModel::selectTab,
-            )
+                if (uiState.selectedTab != MainTab.SETTINGS) {
+                    TermAiBottomNavBar(
+                        selectedTab = uiState.selectedTab,
+                        onSelectTab = viewModel::selectTab,
+                    )
+                }
+            }
         }
     }
 }

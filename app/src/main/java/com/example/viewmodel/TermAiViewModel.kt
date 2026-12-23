@@ -17,6 +17,7 @@ import com.example.data.FontSizeOption
 import com.example.data.GatewayConnectionApi
 import com.example.data.LocalCacheDb
 import com.example.data.MainTab
+import com.example.data.SessionSortOrder
 import com.example.data.MessageSendState
 import com.example.data.PreferencesStore
 import com.example.data.SessionStatus
@@ -270,11 +271,12 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
     }
 
     fun openSession(sessionId: String) {
-        // Garante isolamento: carrega do cache apenas o histórico desta sessão
         val cachedMessages = runCatching { cacheDb.loadMessages(sessionId) }.getOrDefault(emptyList())
         _uiState.update { state ->
             state.copy(
-                route = AppRoute.Chat(sessionId),
+                route = AppRoute.MainShell,
+                selectedTab = MainTab.CHAT,
+                activeSessionId = sessionId,
                 chatDraft = "",
                 sessions = state.sessions.map { s ->
                     if (s.id == sessionId && s.messages.isEmpty() && cachedMessages.isNotEmpty()) {
@@ -288,11 +290,86 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
         fetchMessages(sessionId)
     }
 
+    fun startNewDraftChat() {
+        val current = _uiState.value
+        if (current.activeSessionId == null && current.selectedTab == MainTab.CHAT) {
+            // Já está em um chat vazio — não altera nada e não cria sessão
+            return
+        }
+        _uiState.update {
+            it.copy(
+                route = AppRoute.MainShell,
+                selectedTab = MainTab.CHAT,
+                activeSessionId = null,
+                chatDraft = "",
+            )
+        }
+    }
+
+    fun setSessionSortOrder(order: SessionSortOrder) {
+        _uiState.update { it.copy(sessionSortOrder = order) }
+    }
+
+    fun sendDraftMessage() {
+        val text = _uiState.value.chatDraft.trim()
+        if (text.isEmpty()) return
+        val existingId = _uiState.value.activeSessionId
+        if (existingId != null) {
+            sendMessage(existingId)
+            return
+        }
+        if (_uiState.value.isCreatingSession) return
+        val conn = _uiState.value.connection
+        _uiState.update { it.copy(isCreatingSession = true, chatDraft = "") }
+        viewModelScope.launch {
+            when (val res = api.createSession(conn.serverUrl, conn.accessToken)) {
+                is TermaiApi.Result.Success -> {
+                    val newId = res.data
+                    val now = currentTimeLabel()
+                    val title = text.take(30).let { if (text.length > 30) "$it…" else it }
+                    val newSession = ChatSession(
+                        id = newId,
+                        title = title,
+                        preview = text,
+                        timestampLabel = now,
+                        status = SessionStatus.ACTIVE,
+                        messages = emptyList(),
+                    )
+                    val updatedList = listOf(newSession) + _uiState.value.sessions
+                    runCatching { cacheDb.saveSessions(updatedList) }
+                    _uiState.update {
+                        it.copy(
+                            isCreatingSession = false,
+                            sessions = updatedList,
+                            route = AppRoute.MainShell,
+                            selectedTab = MainTab.CHAT,
+                            activeSessionId = newId,
+                            isOffline = false,
+                            offlineBannerMessage = null,
+                        )
+                    }
+                    sendMessageInternal(sessionId = newId, text = text, retryMessageId = null)
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isCreatingSession = false,
+                            chatDraft = text,
+                            offlineBannerMessage = res.message,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun navigateBack() {
         _uiState.update { state ->
             when (val r = state.route) {
                 is AppRoute.Chat -> state.copy(
                     route = AppRoute.MainShell,
+                    selectedTab = MainTab.CHAT,
+                    activeSessionId = r.sessionId,
                     chatDraft = "",
                 )
                 is AppRoute.Connection -> if (r.fromSettings) {
@@ -300,7 +377,11 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                 } else {
                     state
                 }
-                AppRoute.MainShell -> state
+                AppRoute.MainShell -> if (state.selectedTab != MainTab.CHAT) {
+                    state.copy(selectedTab = MainTab.CHAT)
+                } else {
+                    state
+                }
             }
         }
     }
