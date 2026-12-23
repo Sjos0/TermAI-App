@@ -153,6 +153,12 @@ data class SettingsState(
     val notificationsEnabled: Boolean = false,
 )
 
+enum class StartupConnectStatus {
+    CONNECTING,
+    READY,
+    FAILED,
+}
+
 @Immutable
 data class TermAiUiState(
     val route: AppRoute = AppRoute.Connection(fromSettings = false),
