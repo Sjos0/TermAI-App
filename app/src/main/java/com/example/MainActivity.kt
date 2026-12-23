@@ -8,20 +8,39 @@ import androidx.activity.viewModels
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +61,7 @@ import com.example.data.AppUpdateManager
 import com.example.data.UpdateUiState
 import com.example.ui.components.UpdateDialog
 import com.example.data.MainTab
+import com.example.data.StartupConnectStatus
 import com.example.data.TermAiUiState
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.DrawerValue
@@ -184,64 +204,165 @@ internal fun TermAiAppRoot(
     viewModel: TermAiViewModel,
     onCheckUpdates: () -> Unit = {},
 ) {
-    AnimatedContent(
-        targetState = uiState.route,
-        transitionSpec = {
-            fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
-        },
-        label = "app_route_transition",
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) { route ->
-        when (route) {
-            is AppRoute.Connection -> {
-                ConnectionScreen(
-                    connection = uiState.connection,
-                    canNavigateBack = route.fromSettings,
-                    onServerUrlChange = viewModel::updateServerUrl,
-                    onAccessTokenChange = viewModel::updateAccessToken,
-                    onConnectClick = viewModel::connectAndTest,
-                    onBackClick = viewModel::navigateBack,
-                )
-            }
-
-            AppRoute.MainShell -> {
-                MainShellContainer(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    onCheckUpdates = onCheckUpdates,
-                )
-            }
-
-            is AppRoute.Chat -> {
-                val session = uiState.sessionById(route.sessionId)
-                if (session != null) {
-                    ChatScreen(
-                        session = session,
-                        selectedModelName = uiState.selectedModel?.name ?: "TermAI",
-                        draftText = uiState.chatDraft,
-                        isLoadingMessages = uiState.isLoadingMessages,
-                        offlineBannerMessage = uiState.offlineBannerMessage,
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = uiState.route,
+            transitionSpec = {
+                fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+            },
+            label = "app_route_transition",
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface),
+        ) { route ->
+            when (route) {
+                is AppRoute.Connection -> {
+                    ConnectionScreen(
+                        connection = uiState.connection,
+                        canNavigateBack = route.fromSettings,
+                        onServerUrlChange = viewModel::updateServerUrl,
+                        onAccessTokenChange = viewModel::updateAccessToken,
+                        onConnectClick = viewModel::connectAndTest,
                         onBackClick = viewModel::navigateBack,
-                        onDraftChange = viewModel::updateChatDraft,
-                        onSendClick = { viewModel.sendMessage(session.id) },
-                        onRetrySendClick = { msgId -> viewModel.retryMessage(session.id, msgId) },
-                        onStopClick = { viewModel.stopGeneration(session.id) },
-                        onApproveClick = { approvalId ->
-                            viewModel.resolveApproval(session.id, approvalId, approved = true)
-                        },
-                        onRejectClick = { approvalId ->
-                            viewModel.resolveApproval(session.id, approvalId, approved = false)
-                        },
                     )
-                } else {
+                }
+
+                AppRoute.MainShell -> {
                     MainShellContainer(
                         uiState = uiState,
                         viewModel = viewModel,
                         onCheckUpdates = onCheckUpdates,
                     )
                 }
+
+                is AppRoute.Chat -> {
+                    val session = uiState.sessionById(route.sessionId)
+                    if (session != null) {
+                        ChatScreen(
+                            session = session,
+                            selectedModelName = uiState.selectedModel?.name ?: "TermAI",
+                            draftText = uiState.chatDraft,
+                            isLoadingMessages = uiState.isLoadingMessages,
+                            offlineBannerMessage = uiState.offlineBannerMessage,
+                            isOffline = uiState.isOffline,
+                            onBackClick = viewModel::navigateBack,
+                            onDraftChange = viewModel::updateChatDraft,
+                            onSendClick = { viewModel.sendMessage(session.id) },
+                            onRetrySendClick = { msgId -> viewModel.retryMessage(session.id, msgId) },
+                            onStopClick = { viewModel.stopGeneration(session.id) },
+                            onApproveClick = { approvalId ->
+                                viewModel.resolveApproval(session.id, approvalId, approved = true)
+                            },
+                            onRejectClick = { approvalId ->
+                                viewModel.resolveApproval(session.id, approvalId, approved = false)
+                            },
+                        )
+                    } else {
+                        MainShellContainer(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onCheckUpdates = onCheckUpdates,
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = uiState.route == AppRoute.MainShell && uiState.startupStatus != StartupConnectStatus.READY,
+            exit = fadeOut(animationSpec = tween(420)),
+            label = "startup_connect_overlay",
+        ) {
+            StartupConnectOverlay(
+                status = uiState.startupStatus,
+                errorMessage = uiState.startupError,
+                onRetry = viewModel::retryStartupConnect,
+                onConfigure = viewModel::configureConnectionFromSplash,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StartupConnectOverlay(
+    status: StartupConnectStatus,
+    errorMessage: String?,
+    onRetry: () -> Unit,
+    onConfigure: () -> Unit,
+) {
+    val accentBlue = TermAiTheme.semanticColors.accent
+    val white = androidx.compose.ui.graphics.Color.White
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(accentBlue)
+            .padding(horizontal = 32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.widthIn(max = 320.dp),
+        ) {
+            Image(
+                painter = painterResource(R.drawable.termai_mascot),
+                contentDescription = "TermAI",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(104.dp),
+            )
+            Spacer(Modifier.height(28.dp))
+
+            when (status) {
+                StartupConnectStatus.CONNECTING -> {
+                    CircularProgressIndicator(
+                        color = white,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = stringResource(R.string.startup_connecting),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = white,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                StartupConnectStatus.FAILED -> {
+                    Text(
+                        text = errorMessage ?: "Não foi possível conectar ao servidor.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = white.copy(alpha = 0.94f),
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Button(
+                        onClick = onRetry,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = white,
+                            contentColor = accentBlue,
+                        ),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.startup_retry),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(
+                        onClick = onConfigure,
+                        colors = ButtonDefaults.textButtonColors(contentColor = white.copy(alpha = 0.9f)),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.startup_configure),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+
+                StartupConnectStatus.READY -> Unit
             }
         }
     }
@@ -255,6 +376,7 @@ private fun MainShellContainer(
 ) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     BackHandler(enabled = drawerState.isOpen || uiState.selectedTab != MainTab.CHAT) {
         if (drawerState.isOpen) {
@@ -328,6 +450,7 @@ private fun MainShellContainer(
                                 offlineBannerMessage = uiState.offlineBannerMessage,
                                 onBackClick = {},
                                 onMenuClick = { scope.launch { drawerState.open() } },
+                                isOffline = uiState.isOffline,
                                 showStatusBarPadding = false,
                                 showNavigationBarPadding = false,
                                 onDraftChange = viewModel::updateChatDraft,
@@ -382,7 +505,7 @@ private fun MainShellContainer(
                     }
                 }
 
-                if (uiState.selectedTab != MainTab.SETTINGS) {
+                if (uiState.selectedTab != MainTab.SETTINGS && !isKeyboardOpen) {
                     TermAiBottomNavBar(
                         selectedTab = uiState.selectedTab,
                         onSelectTab = viewModel::selectTab,

@@ -48,8 +48,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Build
@@ -122,6 +124,7 @@ fun ChatScreen(
     onApproveClick: (String) -> Unit,
     onRejectClick: (String) -> Unit,
     onMenuClick: (() -> Unit)? = null,
+    isOffline: Boolean = false,
     showStatusBarPadding: Boolean = true,
     showNavigationBarPadding: Boolean = true,
     modifier: Modifier = Modifier,
@@ -244,16 +247,27 @@ fun ChatScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = stringResource(R.string.chat_model_subtitle_format, selectedModelName),
+                                text = stringResource(
+                                    if (isOffline) {
+                                        R.string.chat_model_subtitle_offline_format
+                                    } else {
+                                        R.string.chat_model_subtitle_format
+                                    },
+                                    selectedModelName,
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isOffline) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    StatusBadge(status = session.status)
+                    StatusBadge(status = session.status, isOffline = isOffline)
                 }
                 HorizontalDivider(
                     thickness = 1.dp,
@@ -296,7 +310,7 @@ fun ChatScreen(
                                 )
                             }
                         }
-                    } else if (session.messages.isEmpty()) {
+                    } else if (session.messages.isEmpty() && !showThinkingRow) {
                         item(key = "empty_chat") {
                             Column(
                                 modifier = Modifier
@@ -430,7 +444,7 @@ fun ChatScreen(
                 }
             }
 
-            // Rodapé: barra de parar geração + campo de texto com enviar
+            // Rodapé: caixa de texto em formato de pílula (estilo Claude) com botão enviar/parar integrado
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -438,15 +452,10 @@ fun ChatScreen(
                     .then(if (showNavigationBarPadding) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier)
                     .imePadding(),
             ) {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
                     var canStopGeneration by remember { mutableStateOf(false) }
                     LaunchedEffect(isGenerating) {
@@ -459,96 +468,91 @@ fun ChatScreen(
                         }
                     }
                     val showStopButton = isGenerating && canStopGeneration
-                    val showTopFade = draftText.count { it == '\n' } >= 5 || draftText.length > 220
+                    val canSend = draftText.isNotBlank() && !isGenerating && session.status != SessionStatus.WAITING_APPROVAL
+                    val placeholderText = if (session.status == SessionStatus.WAITING_APPROVAL) {
+                        "Responda a aprovação acima..."
+                    } else {
+                        stringResource(R.string.chat_input_placeholder)
+                    }
 
-                    Row(
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            OutlinedTextField(
-                                value = draftText,
-                                onValueChange = onDraftChange,
-                                placeholder = {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 38.dp)
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (draftText.isEmpty()) {
                                     Text(
-                                        text = if (session.status == SessionStatus.WAITING_APPROVAL) {
-                                            "Responda a aprovação acima para enviar..."
-                                        } else {
-                                            stringResource(R.string.chat_input_placeholder)
-                                        },
+                                        text = placeholderText,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.outline,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                },
-                                singleLine = false,
-                                minLines = 1,
-                                maxLines = 6,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                ),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                keyboardActions = KeyboardActions(onSend = { onSendClick() }),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    focusedBorderColor = TermAiTheme.semanticColors.accent,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                    cursorColor = TermAiTheme.semanticColors.accent,
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("chat_message_input"),
-                            )
-                            if (showTopFade) {
-                                val fadeBg = MaterialTheme.colorScheme.surfaceContainerLow
-                                Box(
+                                }
+                                BasicTextField(
+                                    value = draftText,
+                                    onValueChange = onDraftChange,
+                                    singleLine = false,
+                                    minLines = 1,
+                                    maxLines = 6,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    cursorBrush = SolidColor(TermAiTheme.semanticColors.accent),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    keyboardActions = KeyboardActions(onSend = { if (canSend) onSendClick() }),
                                     modifier = Modifier
-                                        .align(Alignment.TopCenter)
                                         .fillMaxWidth()
-                                        .padding(horizontal = 2.dp, vertical = 2.dp)
-                                        .height(22.dp)
-                                        .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colors = listOf(fadeBg, Color.Transparent),
-                                            ),
-                                        ),
+                                        .testTag("chat_message_input"),
                                 )
                             }
-                        }
-                        val canSend = draftText.isNotBlank() && !isGenerating && session.status != SessionStatus.WAITING_APPROVAL
-                        Surface(
-                            onClick = if (showStopButton) onStopClick else onSendClick,
-                            enabled = showStopButton || canSend,
-                            shape = CircleShape,
-                            color = when {
-                                showStopButton -> Color(0xFFDC2626)
-                                canSend -> TermAiTheme.semanticColors.accent
-                                else -> TermAiTheme.semanticColors.accent.copy(alpha = 0.55f)
-                            },
-                            contentColor = Color.White,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag(if (showStopButton) "stop_generation_button" else "chat_send_button"),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (showStopButton) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(RoundedCornerShape(3.dp))
-                                            .background(Color.White),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = TermAiIcons.ArrowUpward,
-                                        contentDescription = stringResource(R.string.chat_send_cd),
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                            Surface(
+                                onClick = if (showStopButton) onStopClick else onSendClick,
+                                enabled = showStopButton || canSend,
+                                shape = CircleShape,
+                                color = when {
+                                    showStopButton -> Color(0xFFDC2626)
+                                    canSend -> TermAiTheme.semanticColors.accent
+                                    else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
+                                contentColor = when {
+                                    showStopButton || canSend -> Color.White
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag(if (showStopButton) "stop_generation_button" else "chat_send_button"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (showStopButton) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(13.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(Color.White),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = TermAiIcons.ArrowUpward,
+                                            contentDescription = stringResource(R.string.chat_send_cd),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -567,17 +571,18 @@ fun ChatScreen(
 }
 
 @Composable
-private fun StatusBadge(status: SessionStatus) {
-    val label = when (status) {
-        SessionStatus.GENERATING -> stringResource(R.string.chat_status_generating)
-        SessionStatus.WAITING_APPROVAL -> stringResource(R.string.chat_status_waiting)
-        SessionStatus.STOPPED -> stringResource(R.string.chat_status_stopped)
-        SessionStatus.IDLE, SessionStatus.ACTIVE -> stringResource(R.string.chat_status_online)
+private fun StatusBadge(status: SessionStatus, isOffline: Boolean = false) {
+    val label = when {
+        status == SessionStatus.GENERATING -> stringResource(R.string.chat_status_generating)
+        status == SessionStatus.WAITING_APPROVAL -> stringResource(R.string.chat_status_waiting)
+        status == SessionStatus.STOPPED -> stringResource(R.string.chat_status_stopped)
+        isOffline -> stringResource(R.string.chat_status_offline)
+        else -> stringResource(R.string.chat_status_online)
     }
-    val textColor = when (status) {
-        SessionStatus.WAITING_APPROVAL -> MaterialTheme.colorScheme.tertiary
-        SessionStatus.STOPPED -> MaterialTheme.colorScheme.error
-        SessionStatus.GENERATING, SessionStatus.IDLE, SessionStatus.ACTIVE -> MaterialTheme.colorScheme.primary
+    val textColor = when {
+        status == SessionStatus.WAITING_APPROVAL -> MaterialTheme.colorScheme.tertiary
+        status == SessionStatus.STOPPED || isOffline -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
     }
 
     Box(

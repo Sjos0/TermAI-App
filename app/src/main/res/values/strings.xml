@@ -114,4 +114,9 @@
     <string name="drawer_settings_cd">Configurações</string>
     <string name="drawer_empty">Nenhuma conversa ainda</string>
     <string name="chat_menu_cd">Abrir menu de conversas</string>
+    <string name="chat_status_offline">Offline</string>
+    <string name="chat_model_subtitle_offline_format">%1$s · Offline</string>
+    <string name="startup_connecting">Conectando ao servidor...</string>
+    <string name="startup_retry">Tentar novamente</string>
+    <string name="startup_configure">Configurar conexão</string>
 </resources>

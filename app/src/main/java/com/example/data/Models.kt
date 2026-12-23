@@ -173,6 +173,8 @@ data class TermAiUiState(
     val lastSyncTime: String = "",
     val chatDraft: String = "",
     val remoteConfig: RemoteConfigState = RemoteConfigState(),
+    val startupStatus: StartupConnectStatus = StartupConnectStatus.READY,
+    val startupError: String? = null,
 ) {
     val selectedModel: AiModel?
         get() = models.firstOrNull { it.isPrimary } ?: models.firstOrNull()

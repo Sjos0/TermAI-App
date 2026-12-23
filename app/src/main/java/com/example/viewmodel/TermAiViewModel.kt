@@ -23,6 +23,7 @@ import com.example.data.PreferencesStore
 import com.example.data.SessionStatus
 import com.example.data.SecureTokenStore
 import com.example.data.SettingsState
+import com.example.data.StartupConnectStatus
 import com.example.data.TermAiUiState
 import com.example.data.TermaiApi
 import com.example.data.TermaiNotifications
@@ -89,12 +90,89 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
             sessions = cachedSessions,
             models = cachedModels,
         ).restoreSavedConnection(savedUrl, savedToken, connectionValidation)
-        _uiState = MutableStateFlow(initialState)
+        val shouldVerifyOnLaunch = initialState.connection.isConnected && initialState.route == AppRoute.MainShell
+        _uiState = MutableStateFlow(
+            initialState.copy(
+                startupStatus = if (shouldVerifyOnLaunch) StartupConnectStatus.CONNECTING else StartupConnectStatus.READY,
+                startupError = null,
+            ),
+        )
         uiState = _uiState.asStateFlow()
 
-        if (initialState.connection.isConnected) {
-            refreshSessions()
-            loadModels()
+        if (shouldVerifyOnLaunch) {
+            performStartupConnect()
+        }
+    }
+
+    fun retryStartupConnect() {
+        performStartupConnect()
+    }
+
+    fun configureConnectionFromSplash() {
+        _uiState.update {
+            it.copy(
+                startupStatus = StartupConnectStatus.READY,
+                startupError = null,
+                route = AppRoute.Connection(fromSettings = false),
+            )
+        }
+    }
+
+    private fun performStartupConnect() {
+        val conn = _uiState.value.connection
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    startupStatus = StartupConnectStatus.READY,
+                    startupError = null,
+                    route = AppRoute.Connection(fromSettings = false),
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    startupStatus = StartupConnectStatus.CONNECTING,
+                    startupError = null,
+                )
+            }
+            when (val res = api.health(conn.serverUrl, conn.accessToken)) {
+                is TermaiApi.Result.Success -> {
+                    prefs.lastLatencyMs = res.data.latencyMs
+                    prefs.bridgeVersion = res.data.termaiVersion
+                    _uiState.update {
+                        it.copy(
+                            startupStatus = StartupConnectStatus.READY,
+                            startupError = null,
+                            isOffline = false,
+                            offlineBannerMessage = null,
+                            connection = it.connection.copy(
+                                isConnected = true,
+                                latencyMs = res.data.latencyMs,
+                                termaiVersion = res.data.termaiVersion,
+                                errorMessage = null,
+                            ),
+                            settings = it.settings.copy(
+                                lastTestLatencyMs = res.data.latencyMs,
+                                testStatusMessage = "Conectado · ${res.data.latencyMs} ms",
+                            ),
+                        )
+                    }
+                    refreshSessions()
+                    loadModels()
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            startupStatus = StartupConnectStatus.FAILED,
+                            startupError = res.message,
+                            isOffline = res.isNetworkError,
+                            connection = it.connection.copy(isConnected = false),
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -396,19 +474,33 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
             when (val res = api.getSessions(conn.serverUrl, conn.accessToken)) {
                 is TermaiApi.Result.Success -> {
                     val existingMap = _uiState.value.sessions.associateBy { it.id }
-                    val merged = res.data.map { remote ->
+                    val remoteIds = res.data.map { it.id }.toSet()
+                    val activeId = _uiState.value.activeSessionId
+                    val mergedRemote = res.data.map { remote ->
                         val local = existingMap[remote.id]
                         if (local != null) {
                             remote.copy(
                                 status = if (local.status == SessionStatus.GENERATING ||
                                     local.status == SessionStatus.WAITING_APPROVAL
                                 ) local.status else remote.status,
-                                messages = local.messages,
+                                thinkingPhase = if (local.status == SessionStatus.GENERATING) local.thinkingPhase else remote.thinkingPhase,
+                                thinkingStartedAtMs = if (local.status == SessionStatus.GENERATING) local.thinkingStartedAtMs else remote.thinkingStartedAtMs,
+                                messages = if (local.messages.isNotEmpty()) local.messages else remote.messages,
                             )
                         } else {
                             remote
                         }
                     }
+                    // Nunca remove sessões locais recém-criadas, ativas ou gerando resposta
+                    val preservedLocalOnly = _uiState.value.sessions.filter { local ->
+                        local.id !in remoteIds && (
+                            local.id == activeId ||
+                                local.status == SessionStatus.GENERATING ||
+                                local.status == SessionStatus.WAITING_APPROVAL ||
+                                local.messages.isNotEmpty()
+                            )
+                    }
+                    val merged = preservedLocalOnly + mergedRemote
                     runCatching { cacheDb.saveSessions(merged) }
                     val cacheBytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
                     _uiState.update {
@@ -464,16 +556,12 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                             sessions = state.sessions.map { s ->
                                 if (s.id == sessionId) {
                                     val remoteIds = messages.map { it.id }.toSet()
-                                    val remoteUserTexts = messages
-                                        .filterIsInstance<ChatItem.UserMessage>()
-                                        .map { it.text.trim() }
-                                        .toSet()
                                     val preservedLocal = s.messages.filter { local ->
                                         when (local) {
                                             is ChatItem.UserMessage ->
                                                 local.id !in remoteIds &&
                                                     (local.sendState != MessageSendState.SENT ||
-                                                        (s.status == SessionStatus.GENERATING && local.text.trim() !in remoteUserTexts))
+                                                        s.status == SessionStatus.GENERATING)
                                             is ChatItem.AssistantMessage ->
                                                 local.isStreaming && s.status == SessionStatus.GENERATING && local.id !in remoteIds
                                             else -> false
@@ -587,12 +675,14 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
 
         cancelSessionStream(sessionId)
 
-        // Otimista: exibe imediatamente com estado "enviando"
+        // Otimista: exibe imediatamente com estado "enviando" (e recria sessão local se ausente)
         _uiState.update { state ->
+            var found = false
             val updatedSessions = state.sessions.map { s ->
                 if (s.id != sessionId) {
                     s
                 } else {
+                    found = true
                     val newTitle = if (s.title == "Nova conversa") {
                         text.take(30).let { if (text.length > 30) "$it…" else it }
                     } else {
@@ -625,7 +715,34 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                     )
                 }
             }
-            state.copy(sessions = updatedSessions)
+            val finalSessions = if (found) {
+                updatedSessions
+            } else {
+                listOf(
+                    ChatSession(
+                        id = sessionId,
+                        title = text.take(30).let { if (text.length > 30) "$it…" else it },
+                        preview = text,
+                        timestampLabel = now,
+                        status = SessionStatus.GENERATING,
+                        thinkingPhase = "Injetando memória",
+                        thinkingStartedAtMs = System.currentTimeMillis(),
+                        messages = listOf(
+                            ChatItem.UserMessage(
+                                id = userMsgId,
+                                text = text,
+                                timestamp = now,
+                                sendState = MessageSendState.SENDING,
+                            ),
+                        ),
+                    ),
+                ) + updatedSessions
+            }
+            state.copy(
+                sessions = finalSessions,
+                isOffline = false,
+                offlineBannerMessage = null,
+            )
         }
 
         val job = viewModelScope.launch(Dispatchers.IO) {
