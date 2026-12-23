@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -154,7 +162,8 @@ fun ChatScreen(
     }
 
     val isGenerating = session.status == SessionStatus.GENERATING
-    val showThinkingRow = isGenerating && session.messages.lastOrNull() !is ChatItem.AssistantMessage
+    // Removido o balão 'TermAI pensando...' do chat (status fica no selo superior e no botão vermelho)
+    val showThinkingRow = false
     var selectedTool by remember { mutableStateOf<ChatItem.ToolExecution?>(null) }
     var elapsedSeconds by remember(session.id, session.thinkingStartedAtMs) { mutableLongStateOf(0L) }
 
@@ -367,37 +376,7 @@ fun ChatScreen(
                         }
                     }
 
-                    if (showThinkingRow) {
-                        item(key = "thinking_indicator") {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                val phaseLabel = session.thinkingPhase.ifBlank {
-                                    stringResource(R.string.chat_thinking_label)
-                                }
-                                val timerSuffix = if (elapsedSeconds > 0L) {
-                                    " (${formatElapsedLabel(elapsedSeconds)})"
-                                } else {
-                                    ""
-                                }
-                                Text(
-                                    text = "$phaseLabel$timerSuffix",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
+                    // Indicador 'TermAI pensando...' removido — mensagens do usuário ficam sempre visíveis
                 }
 
                 // Botão "Ir para o fim" se usuário rolou para cima
@@ -457,17 +436,7 @@ fun ChatScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    var canStopGeneration by remember { mutableStateOf(false) }
-                    LaunchedEffect(isGenerating) {
-                        if (isGenerating) {
-                            canStopGeneration = false
-                            delay(5_000L)
-                            canStopGeneration = true
-                        } else {
-                            canStopGeneration = false
-                        }
-                    }
-                    val showStopButton = isGenerating && canStopGeneration
+                    val showStopButton = isGenerating
                     val canSend = draftText.isNotBlank() && !isGenerating && session.status != SessionStatus.WAITING_APPROVAL
                     val placeholderText = if (session.status == SessionStatus.WAITING_APPROVAL) {
                         "Responda a aprovação acima..."
@@ -521,37 +490,56 @@ fun ChatScreen(
                                         .testTag("chat_message_input"),
                                 )
                             }
-                            Surface(
-                                onClick = if (showStopButton) onStopClick else onSendClick,
-                                enabled = showStopButton || canSend,
-                                shape = CircleShape,
-                                color = when {
+                            val buttonColor by animateColorAsState(
+                                targetValue = when {
                                     showStopButton -> Color(0xFFDC2626)
                                     canSend -> TermAiTheme.semanticColors.accent
                                     else -> MaterialTheme.colorScheme.surfaceContainerHighest
                                 },
-                                contentColor = when {
+                                animationSpec = tween(180),
+                                label = "send_stop_bg",
+                            )
+                            val buttonContentColor by animateColorAsState(
+                                targetValue = when {
                                     showStopButton || canSend -> Color.White
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                                 },
+                                animationSpec = tween(180),
+                                label = "send_stop_fg",
+                            )
+                            Surface(
+                                onClick = if (showStopButton) onStopClick else onSendClick,
+                                enabled = showStopButton || canSend,
+                                shape = CircleShape,
+                                color = buttonColor,
+                                contentColor = buttonContentColor,
                                 modifier = Modifier
                                     .size(38.dp)
                                     .testTag(if (showStopButton) "stop_generation_button" else "chat_send_button"),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    if (showStopButton) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(13.dp)
-                                                .clip(RoundedCornerShape(3.dp))
-                                                .background(Color.White),
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = TermAiIcons.ArrowUpward,
-                                            contentDescription = stringResource(R.string.chat_send_cd),
-                                            modifier = Modifier.size(18.dp),
-                                        )
+                                    AnimatedContent(
+                                        targetState = showStopButton,
+                                        transitionSpec = {
+                                            (fadeIn(tween(150)) + scaleIn(initialScale = 0.72f)) togetherWith
+                                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f))
+                                        },
+                                        label = "send_stop_icon_morph",
+                                    ) { stopping ->
+                                        if (stopping) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(13.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(Color.White),
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = TermAiIcons.ArrowUpward,
+                                                contentDescription = stringResource(R.string.chat_send_cd),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -948,7 +936,9 @@ private fun ToolExecutionChip(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.testTag("tool_chip_${item.id}"),
+        modifier = Modifier
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f))
+            .testTag("tool_chip_${item.id}"),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

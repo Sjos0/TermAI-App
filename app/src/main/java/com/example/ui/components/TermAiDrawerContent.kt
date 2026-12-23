@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -184,11 +187,15 @@ fun TermAiDrawerContent(
                         key = { it.id },
                     ) { session ->
                         val isSelected = session.id == activeSessionId
-                        val bg = if (isSelected) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            Color.Transparent
-                        }
+                        val bg by animateColorAsState(
+                            targetValue = if (isSelected) {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            } else {
+                                Color.Transparent
+                            },
+                            animationSpec = tween(160),
+                            label = "drawer_item_bg",
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

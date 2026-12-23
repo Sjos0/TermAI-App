@@ -20,6 +20,7 @@ import com.example.data.MainTab
 import com.example.data.SessionSortOrder
 import com.example.data.MessageSendState
 import com.example.data.PreferencesStore
+import com.example.data.SessionStateReducer
 import com.example.data.SessionStatus
 import com.example.data.SecureTokenStore
 import com.example.data.SettingsState
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import okhttp3.Call
 
@@ -137,40 +139,102 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                     startupError = null,
                 )
             }
-            when (val res = api.health(conn.serverUrl, conn.accessToken)) {
-                is TermaiApi.Result.Success -> {
-                    prefs.lastLatencyMs = res.data.latencyMs
-                    prefs.bridgeVersion = res.data.termaiVersion
-                    _uiState.update {
-                        it.copy(
-                            startupStatus = StartupConnectStatus.READY,
-                            startupError = null,
-                            isOffline = false,
-                            offlineBannerMessage = null,
-                            connection = it.connection.copy(
-                                isConnected = true,
-                                latencyMs = res.data.latencyMs,
-                                termaiVersion = res.data.termaiVersion,
-                                errorMessage = null,
-                            ),
-                            settings = it.settings.copy(
-                                lastTestLatencyMs = res.data.latencyMs,
-                                testStatusMessage = "Conectado · ${res.data.latencyMs} ms",
-                            ),
-                        )
+            val result = withTimeoutOrNull(SessionStateReducer.STARTUP_CONNECT_TIMEOUT_MS) {
+                var attempt = 0
+                var healthData: TermaiApi.HealthResponse? = null
+                var fatalError: String? = null
+                while (healthData == null && fatalError == null) {
+                    attempt++
+                    when (val res = api.health(conn.serverUrl, conn.accessToken)) {
+                        is TermaiApi.Result.Success -> healthData = res.data
+                        is TermaiApi.Result.Error -> {
+                            if (res.httpCode == 401 || res.httpCode == 403 || !res.isNetworkError) {
+                                fatalError = res.message
+                            } else {
+                                val waitMs = (attempt * 1500L).coerceAtMost(4000L)
+                                delay(waitMs)
+                            }
+                        }
                     }
-                    refreshSessions()
-                    loadModels()
                 }
-                is TermaiApi.Result.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            startupStatus = StartupConnectStatus.FAILED,
-                            startupError = res.message,
-                            isOffline = res.isNetworkError,
-                            connection = it.connection.copy(isConnected = false),
-                        )
+                if (fatalError != null || healthData == null) {
+                    return@withTimeoutOrNull Triple<TermaiApi.HealthResponse?, List<ChatSession>?, String?>(
+                        null,
+                        null,
+                        fatalError ?: "Não foi possível conectar ao servidor.",
+                    )
+                }
+                // Gate estrito: só libera o chat depois que sessões reais também sincronizarem Online
+                val sessionsRes = api.getSessions(conn.serverUrl, conn.accessToken)
+                when (sessionsRes) {
+                    is TermaiApi.Result.Success -> Triple(healthData, sessionsRes.data, null)
+                    is TermaiApi.Result.Error -> Triple(healthData, null, sessionsRes.message)
+                }
+            }
+
+            if (result == null) {
+                _uiState.update {
+                    it.copy(
+                        startupStatus = StartupConnectStatus.FAILED,
+                        startupError = "Não foi possível conectar em até 1 minuto. Verifique sua internet ou o servidor.",
+                        isOffline = true,
+                        connection = it.connection.copy(isConnected = false),
+                    )
+                }
+                return@launch
+            }
+
+            val (health, remoteSessions, errMsg) = result
+            if (health != null && remoteSessions != null && errMsg == null) {
+                prefs.lastLatencyMs = health.latencyMs
+                prefs.bridgeVersion = health.termaiVersion
+                val existingMap = _uiState.value.sessions.associateBy { it.id }
+                val mergedSessions = remoteSessions.map { remote ->
+                    val local = existingMap[remote.id]
+                    if (local != null && local.messages.isNotEmpty()) {
+                        remote.copy(messages = local.messages)
+                    } else {
+                        remote
                     }
+                }
+                runCatching { cacheDb.saveSessions(mergedSessions) }
+                val cacheBytes = runCatching { cacheDb.getCacheSizeBytes() }.getOrDefault(0L)
+                val gateStatus = SessionStateReducer.evaluateStartupGate(
+                    healthOk = true,
+                    sessionsLoaded = true,
+                    isOffline = false,
+                    offlineBannerMessage = null,
+                )
+                _uiState.update {
+                    it.copy(
+                        startupStatus = gateStatus,
+                        startupError = null,
+                        isOffline = false,
+                        offlineBannerMessage = null,
+                        sessions = mergedSessions,
+                        lastSyncTime = currentTimeLabel(),
+                        connection = it.connection.copy(
+                            isConnected = true,
+                            latencyMs = health.latencyMs,
+                            termaiVersion = health.termaiVersion,
+                            errorMessage = null,
+                        ),
+                        settings = it.settings.copy(
+                            cacheSizeBytes = cacheBytes,
+                            lastTestLatencyMs = health.latencyMs,
+                            testStatusMessage = "Conectado · ${health.latencyMs} ms",
+                        ),
+                    )
+                }
+                loadModels()
+            } else {
+                _uiState.update {
+                    it.copy(
+                        startupStatus = StartupConnectStatus.FAILED,
+                        startupError = errMsg ?: "Não foi possível conectar ao servidor.",
+                        isOffline = true,
+                        connection = it.connection.copy(isConnected = false),
+                    )
                 }
             }
         }
@@ -392,48 +456,106 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
         val text = _uiState.value.chatDraft.trim()
         if (text.isEmpty()) return
         val existingId = _uiState.value.activeSessionId
-        if (existingId != null) {
+        if (existingId != null && !existingId.startsWith("local_")) {
             sendMessage(existingId)
             return
         }
         if (_uiState.value.isCreatingSession) return
         val conn = _uiState.value.connection
-        _uiState.update { it.copy(isCreatingSession = true, chatDraft = "") }
+        val now = currentTimeLabel()
+        val localSessionId = existingId ?: "local_${UUID.randomUUID().toString().take(8)}"
+        val userMsgId = "u_${UUID.randomUUID().toString().take(8)}"
+        val title = text.take(30).let { if (text.length > 30) "$it…" else it }
+        val optimisticMsg = ChatItem.UserMessage(
+            id = userMsgId,
+            text = text,
+            timestamp = now,
+            sendState = MessageSendState.SENDING,
+        )
+        // Exibe imediatamente a sessão local e a mensagem do usuário — nunca some da tela
+        _uiState.update { state ->
+            val exists = state.sessions.any { it.id == localSessionId }
+            val updatedSessions = if (exists) {
+                state.sessions.map { s ->
+                    if (s.id == localSessionId) {
+                        s.copy(
+                            preview = text,
+                            timestampLabel = now,
+                            status = SessionStatus.GENERATING,
+                            thinkingStartedAtMs = System.currentTimeMillis(),
+                            messages = s.messages + optimisticMsg,
+                        )
+                    } else s
+                }
+            } else {
+                listOf(
+                    ChatSession(
+                        id = localSessionId,
+                        title = title,
+                        preview = text,
+                        timestampLabel = now,
+                        status = SessionStatus.GENERATING,
+                        thinkingStartedAtMs = System.currentTimeMillis(),
+                        messages = listOf(optimisticMsg),
+                    ),
+                ) + state.sessions
+            }
+            state.copy(
+                isCreatingSession = true,
+                chatDraft = "",
+                route = AppRoute.MainShell,
+                selectedTab = MainTab.CHAT,
+                activeSessionId = localSessionId,
+                sessions = updatedSessions,
+                isOffline = false,
+                offlineBannerMessage = null,
+            )
+        }
         viewModelScope.launch {
             when (val res = api.createSession(conn.serverUrl, conn.accessToken)) {
                 is TermaiApi.Result.Success -> {
                     val newId = res.data
-                    val now = currentTimeLabel()
-                    val title = text.take(30).let { if (text.length > 30) "$it…" else it }
-                    val newSession = ChatSession(
-                        id = newId,
-                        title = title,
-                        preview = text,
-                        timestampLabel = now,
-                        status = SessionStatus.ACTIVE,
-                        messages = emptyList(),
-                    )
-                    val updatedList = listOf(newSession) + _uiState.value.sessions
-                    runCatching { cacheDb.saveSessions(updatedList) }
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { state ->
+                        val swapped = SessionStateReducer.swapSessionIdPreservingMessages(
+                            sessions = state.sessions,
+                            oldId = localSessionId,
+                            newId = newId,
+                        )
+                        runCatching { cacheDb.saveSessions(swapped) }
+                        state.copy(
                             isCreatingSession = false,
-                            sessions = updatedList,
-                            route = AppRoute.MainShell,
-                            selectedTab = MainTab.CHAT,
-                            activeSessionId = newId,
+                            sessions = swapped,
+                            activeSessionId = if (state.activeSessionId == localSessionId) newId else state.activeSessionId,
                             isOffline = false,
                             offlineBannerMessage = null,
                         )
                     }
-                    sendMessageInternal(sessionId = newId, text = text, retryMessageId = null)
+                    sendMessageInternal(sessionId = newId, text = text, retryMessageId = userMsgId)
                 }
                 is TermaiApi.Result.Error -> {
-                    _uiState.update {
-                        it.copy(
+                    // Mantém a mensagem visível com erro e opção de tentar novamente
+                    _uiState.update { state ->
+                        state.copy(
                             isCreatingSession = false,
-                            chatDraft = text,
-                            offlineBannerMessage = res.message,
+                            sessions = state.sessions.map { s ->
+                                if (s.id == localSessionId) {
+                                    s.copy(
+                                        status = SessionStatus.IDLE,
+                                        thinkingPhase = "",
+                                        thinkingStartedAtMs = 0L,
+                                        messages = s.messages.map { item ->
+                                            if (item.id == userMsgId && item is ChatItem.UserMessage) {
+                                                item.copy(
+                                                    sendState = MessageSendState.FAILED,
+                                                    errorMessage = res.message,
+                                                )
+                                            } else item
+                                        },
+                                    )
+                                } else s
+                            },
+                            isOffline = res.isNetworkError,
+                            offlineBannerMessage = if (res.isNetworkError) res.message else null,
                         )
                     }
                 }
@@ -555,23 +677,11 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                             settings = state.settings.copy(cacheSizeBytes = cacheBytes),
                             sessions = state.sessions.map { s ->
                                 if (s.id == sessionId) {
-                                    val remoteIds = messages.map { it.id }.toSet()
-                                    val preservedLocal = s.messages.filter { local ->
-                                        when (local) {
-                                            is ChatItem.UserMessage ->
-                                                local.id !in remoteIds &&
-                                                    (local.sendState != MessageSendState.SENT ||
-                                                        s.status == SessionStatus.GENERATING)
-                                            is ChatItem.AssistantMessage ->
-                                                local.isStreaming && s.status == SessionStatus.GENERATING && local.id !in remoteIds
-                                            else -> false
-                                        }
-                                    }
-                                    val mergedMessages = if (preservedLocal.isEmpty()) {
-                                        messages
-                                    } else {
-                                        messages + preservedLocal
-                                    }
+                                    val mergedMessages = SessionStateReducer.mergeRemoteMessagesPreservingUser(
+                                        remoteMessages = messages,
+                                        localMessages = s.messages,
+                                        sessionIsGenerating = s.status == SessionStatus.GENERATING,
+                                    )
                                     s.copy(
                                         messages = mergedMessages,
                                         status = if (hasPendingApproval) {
@@ -1086,6 +1196,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                             isLoadingModels = false,
                             modelsError = null,
                             isOffline = false,
+                            offlineBannerMessage = null,
                             settings = it.settings.copy(cacheSizeBytes = cacheBytes),
                         )
                     }

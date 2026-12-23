@@ -290,8 +290,20 @@ private fun StartupConnectOverlay(
     onRetry: () -> Unit,
     onConfigure: () -> Unit,
 ) {
-    val accentBlue = TermAiTheme.semanticColors.accent
+    // Azul escuro confortável para os olhos
+    val accentBlue = androidx.compose.ui.graphics.Color(0xFF0F2140)
     val white = androidx.compose.ui.graphics.Color.White
+    var elapsedSeconds by remember(status) { mutableStateOf(0) }
+    LaunchedEffect(status) {
+        if (status == StartupConnectStatus.CONNECTING) {
+            elapsedSeconds = 0
+            val startedAt = System.currentTimeMillis()
+            while (true) {
+                kotlinx.coroutines.delay(1_000L)
+                elapsedSeconds = ((System.currentTimeMillis() - startedAt) / 1000L).toInt().coerceAtMost(60)
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -316,7 +328,7 @@ private fun StartupConnectOverlay(
             when (status) {
                 StartupConnectStatus.CONNECTING -> {
                     CircularProgressIndicator(
-                        color = white,
+                        color = white.copy(alpha = 0.9f),
                         strokeWidth = 2.5.dp,
                         modifier = Modifier.size(24.dp),
                     )
@@ -324,9 +336,18 @@ private fun StartupConnectOverlay(
                     Text(
                         text = stringResource(R.string.startup_connecting),
                         style = MaterialTheme.typography.bodyLarge,
-                        color = white,
+                        color = white.copy(alpha = 0.95f),
                         textAlign = TextAlign.Center,
                     )
+                    if (elapsedSeconds > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "${elapsedSeconds}s / 60s",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = white.copy(alpha = 0.62f),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
 
                 StartupConnectStatus.FAILED -> {
