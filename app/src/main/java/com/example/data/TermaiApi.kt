@@ -161,7 +161,9 @@ class TermaiApi(
             val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
             val emptyBody = "{}".toRequestBody(JSON_MEDIA_TYPE)
             val request = requestBuilder("$url/sessions", token).post(emptyBody).build()
-            executeJson(request) { body ->
+            // Criar conversa monta o contexto na VPS e pode passar de 15s
+            val createClient = client.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
+            executeJson(request, createClient) { body ->
                 val obj = parseObjectOrEmpty(body)
                 val id = obj.optString("id").trim()
                 if (id.isEmpty()) {
@@ -822,6 +824,7 @@ class TermaiApi(
 
     private inline fun <T> executeJson(
         request: Request,
+        http: OkHttpClient = client,
         parser: (String) -> Result<T>,
     ): Result<T> {
         val relayInviteUri = request.header(RELAY_INVITE_HEADER)
@@ -868,7 +871,7 @@ class TermaiApi(
         }
 
         return try {
-            client.newCall(request).execute().use { response ->
+            http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     val errorBody = readLimitedHttpErrorBody(response.body)
                     val parsedCode = parseGatewayError(errorBody)?.code ?: "sem_codigo"

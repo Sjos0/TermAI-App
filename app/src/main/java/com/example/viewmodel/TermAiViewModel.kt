@@ -798,7 +798,68 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
         sendMessageInternal(sessionId = sessionId, text = msg.text, retryMessageId = messageId)
     }
 
+    private fun createThenSend(localId: String, text: String, retryMessageId: String?) {
+        val conn = _uiState.value.connection
+        val messageId = retryMessageId ?: "u_${UUID.randomUUID().toString().take(8)}"
+
+        fun markMessage(state: MessageSendState, error: String?) {
+            updateSession(localId) { s ->
+                val current = ChatItem.UserMessage(
+                    id = messageId,
+                    text = text,
+                    timestamp = currentTimeLabel(),
+                    sendState = state,
+                    errorMessage = error,
+                )
+                val exists = s.messages.any { it.id == messageId }
+                s.copy(
+                    messages = if (exists) {
+                        s.messages.map { item ->
+                            if (item.id == messageId && item is ChatItem.UserMessage) {
+                                item.copy(sendState = state, errorMessage = error)
+                            } else item
+                        }
+                    } else {
+                        s.messages + current
+                    },
+                )
+            }
+        }
+
+        if (_uiState.value.isCreatingSession) return
+        _uiState.update { it.copy(isCreatingSession = true) }
+        markMessage(MessageSendState.SENDING, null)
+        viewModelScope.launch {
+            when (val res = api.createSession(conn.serverUrl, conn.accessToken)) {
+                is TermaiApi.Result.Success -> {
+                    val newId = res.data
+                    _uiState.update { state ->
+                        state.copy(
+                            isCreatingSession = false,
+                            sessions = SessionStateReducer.swapSessionIdPreservingMessages(
+                                sessions = state.sessions,
+                                oldId = localId,
+                                newId = newId,
+                            ),
+                            activeSessionId = if (state.activeSessionId == localId) newId else state.activeSessionId,
+                        )
+                    }
+                    sendMessageInternal(sessionId = newId, text = text, retryMessageId = messageId)
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update { it.copy(isCreatingSession = false) }
+                    markMessage(MessageSendState.FAILED, res.message)
+                }
+            }
+        }
+    }
+
     private fun sendMessageInternal(sessionId: String, text: String, retryMessageId: String?) {
+        // Conversa que só existe no celular (criação falhou): cria no servidor antes de enviar
+        if (sessionId.startsWith("local_")) {
+            createThenSend(sessionId, text, retryMessageId)
+            return
+        }
         val conn = _uiState.value.connection
         val now = currentTimeLabel()
         val userMsgId = retryMessageId ?: "u_${UUID.randomUUID().toString().take(8)}"
