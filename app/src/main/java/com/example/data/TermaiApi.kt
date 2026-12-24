@@ -70,7 +70,17 @@ class TermaiApi(
     sealed interface StreamEvent {
         data class Token(val text: String) : StreamEvent
         data class Status(val phase: String) : StreamEvent
-        data class Tool(val name: String, val detail: String, val output: String = "", val isSuccess: Boolean? = null) : StreamEvent
+        data class Tool(
+            val name: String,
+            val detail: String,
+            val output: String = "",
+            val isSuccess: Boolean? = null,
+            val activity: String = "",
+            val taskTitle: String = "",
+            val toolCallId: String = "",
+            val elapsedMs: Long? = null,
+            val status: String = "",
+        ) : StreamEvent
         data class Approval(val id: String, val description: String, val command: String) : StreamEvent
         data object Done : StreamEvent
         data class Error(val message: String, val isNetworkError: Boolean = false) : StreamEvent
@@ -374,7 +384,7 @@ class TermaiApi(
     ): Result<List<ActivityTask>> = withContext(Dispatchers.IO) {
         val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
         val request = requestBuilder("$url/sessions/$sessionId/activities", token).get().build()
-        executeJson(request) { body -> parseActivitiesJson(body) }
+        executeJson(request) { body -> Result.Success(parseActivitiesJson(body)) }
     }
 
     suspend fun stopGeneration(baseUrl: String, token: String, sessionId: String): Result<Unit> =
