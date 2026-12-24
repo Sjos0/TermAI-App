@@ -111,6 +111,8 @@ import com.example.data.ChatSession
 import com.example.data.MessageSendState
 import com.example.data.SessionStatus
 import com.example.data.ToolIconType
+import com.example.ui.components.AgentAvatarUiState
+import com.example.ui.components.AgentAvatarView
 import com.example.ui.components.BasicMarkdownText
 import com.example.ui.components.TermAiCardContainer
 import com.example.ui.components.TermAiIcons
@@ -137,6 +139,8 @@ fun ChatScreen(
     isOffline: Boolean = false,
     showStatusBarPadding: Boolean = true,
     showNavigationBarPadding: Boolean = true,
+    agentAvatar: AgentAvatarUiState = AgentAvatarUiState(),
+    agentName: String = "TermAI",
     modifier: Modifier = Modifier,
 ) {
     if (onMenuClick == null) {
@@ -366,12 +370,23 @@ fun ChatScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
-                                Image(
-                                    painter = painterResource(R.drawable.termai_mascot),
-                                    contentDescription = stringResource(R.string.app_name),
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(56.dp),
+                                AgentAvatarView(
+                                    avatar = agentAvatar,
+                                    size = 84.dp,
+                                    contentDescription = agentName,
                                 )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                                ) {
+                                    Text(
+                                        text = agentName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    )
+                                }
                                 Spacer(modifier = Modifier.height(18.dp))
                                 Text(
                                     text = stringResource(R.string.chat_welcome_title),
