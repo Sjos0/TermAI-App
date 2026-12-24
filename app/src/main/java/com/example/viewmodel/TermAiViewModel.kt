@@ -7,6 +7,9 @@ import com.example.data.AiModel
 import com.example.data.AppDiagnostics
 import com.example.data.AppRoute
 import com.example.data.ApprovalStatus
+import com.example.data.ActivityStatus
+import com.example.data.ActivityStep
+import com.example.data.ActivityTask
 import com.example.data.ChatItem
 import com.example.data.ChatSession
 import com.example.data.ConnectionAttempt
@@ -542,6 +545,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                                     s.copy(
                                         status = SessionStatus.IDLE,
                                         thinkingPhase = "",
+                    activeActivityLabel = "",
                                         thinkingStartedAtMs = 0L,
                                         messages = s.messages.map { item ->
                                             if (item.id == userMsgId && item is ChatItem.UserMessage) {
@@ -661,6 +665,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
 
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMessages = true) }
+            val fetchedActivities = (api.getActivities(conn.serverUrl, conn.accessToken, sessionId) as? TermaiApi.Result.Success)?.data
             when (val res = api.getMessages(conn.serverUrl, conn.accessToken, sessionId)) {
                 is TermaiApi.Result.Success -> {
                     val messages = res.data
@@ -931,6 +936,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                                 s.copy(
                                     preview = snapshot.take(120),
                                     thinkingPhase = "",
+                    activeActivityLabel = "",
                                     messages = acked + ChatItem.AssistantMessage(
                                         id = assistantMsgId,
                                         text = snapshot,
@@ -958,14 +964,24 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                     is TermaiApi.StreamEvent.Tool -> {
                         phaseReceivedFromServer = true
                         phaseJob.cancel()
-                        val toolItem = ChatItem.ToolExecution(
-                            id = "t_${UUID.randomUUID().toString().take(8)}",
-                            iconType = TermaiApi.iconForTool(event.name),
-                            commandText = if (event.detail.isNotBlank()) "${event.name} ${event.detail}" else "usou ${event.name}",
-                            toolName = event.name,
+                        val stepLabel = event.activity.ifBlank {
+                            if (event.detail.isNotBlank()) "${event.name} ${event.detail}" else event.name
+                        }
+                        val stepStatus = when {
+                            event.status.isNotBlank() -> TermaiApi.parseActivityStatus(event.status)
+                            event.isSuccess == true -> ActivityStatus.SUCCEEDED
+                            event.isSuccess == false -> ActivityStatus.FAILED
+                            else -> ActivityStatus.RUNNING
+                        }
+                        val callId = event.toolCallId.ifBlank { "${event.name}_${stepLabel.hashCode()}" }
+                        val step = ActivityStep(
+                            toolCallId = callId,
+                            tool = event.name,
+                            activity = event.activity,
                             detail = event.detail,
                             output = event.output,
-                            isSuccess = event.isSuccess,
+                            status = stepStatus,
+                            elapsedMs = event.elapsedMs,
                         )
                         updateSession(sessionId) { s ->
                             val acked = s.messages.map { item ->
@@ -975,9 +991,42 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                                     item
                                 }
                             }
+                            val turnKey = "turn_$userMsgId"
+                            val existingIdx = s.activities.indexOfFirst { it.runId == turnKey }
+                            val updatedTasks = if (existingIdx >= 0) {
+                                s.activities.mapIndexed { idx, task ->
+                                    if (idx != existingIdx) task else {
+                                        val stepIdx = task.steps.indexOfFirst { it.toolCallId == callId }
+                                        val nextSteps = if (stepIdx >= 0) {
+                                            task.steps.mapIndexed { si, old -> if (si == stepIdx) step else old }
+                                        } else {
+                                            task.steps + step
+                                        }
+                                        val taskStatus = when {
+                                            nextSteps.any { it.status == ActivityStatus.RUNNING } -> ActivityStatus.RUNNING
+                                            nextSteps.any { it.status != ActivityStatus.SUCCEEDED } -> ActivityStatus.FAILED
+                                            else -> ActivityStatus.SUCCEEDED
+                                        }
+                                        task.copy(
+                                            taskTitle = task.taskTitle.ifBlank { event.taskTitle },
+                                            status = taskStatus,
+                                            steps = nextSteps,
+                                        )
+                                    }
+                                }
+                            } else {
+                                s.activities + ActivityTask(
+                                    runId = turnKey,
+                                    taskTitle = event.taskTitle,
+                                    status = stepStatus,
+                                    steps = listOf(step),
+                                )
+                            }
                             s.copy(
-                                thinkingPhase = "Trabalhando · ${event.name}",
-                                messages = acked + toolItem,
+                                thinkingPhase = stepLabel,
+                                activeActivityLabel = stepLabel,
+                                activities = updatedTasks,
+                                messages = acked,
                             )
                         }
                     }
@@ -1033,6 +1082,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                             s.copy(
                                 status = if (hasPendingApproval) SessionStatus.WAITING_APPROVAL else SessionStatus.IDLE,
                                 thinkingPhase = "",
+                    activeActivityLabel = "",
                                 thinkingStartedAtMs = 0L,
                                 messages = updatedMessages,
                             )
@@ -1086,6 +1136,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
             s.copy(
                 status = if (hasPendingApproval) SessionStatus.WAITING_APPROVAL else SessionStatus.IDLE,
                 thinkingPhase = "",
+                    activeActivityLabel = "",
                 thinkingStartedAtMs = 0L,
                 timestampLabel = currentTimeLabel(),
                 messages = cleaned,

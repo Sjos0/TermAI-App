@@ -74,6 +74,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -165,6 +167,8 @@ fun ChatScreen(
     // Removido o balão 'TermAI pensando...' do chat (status fica no selo superior e no botão vermelho)
     val showThinkingRow = false
     var selectedTool by remember { mutableStateOf<ChatItem.ToolExecution?>(null) }
+    var showActivitiesMenu by remember { mutableStateOf(false) }
+    var showActivitiesSheet by remember { mutableStateOf(false) }
     var elapsedSeconds by remember(session.id, session.thinkingStartedAtMs) { mutableLongStateOf(0L) }
 
     LaunchedEffect(isGenerating, session.thinkingStartedAtMs) {
@@ -247,7 +251,12 @@ fun ChatScreen(
                             }
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showActivitiesMenu = true },
+                            ) {
                             Text(
                                 text = session.title,
                                 style = MaterialTheme.typography.titleMedium,
@@ -273,6 +282,35 @@ fun ChatScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (session.activeActivityLabel.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                ) {
+                                    Text(
+                                        text = session.activeActivityLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            }
+                            DropdownMenu(
+                                expanded = showActivitiesMenu,
+                                onDismissRequest = { showActivitiesMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Atividades") },
+                                    onClick = {
+                                        showActivitiesMenu = false
+                                        showActivitiesSheet = true
+                                    },
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
@@ -352,7 +390,7 @@ fun ChatScreen(
                         }
                     } else {
                         items(
-                            items = session.messages,
+                            items = session.messages.filterNot { it is ChatItem.ToolExecution },
                             key = { it.id },
                         ) { item ->
                             when (item) {
@@ -549,6 +587,13 @@ fun ChatScreen(
             }
         }
     }
+    if (showActivitiesSheet) {
+        ActivitiesModalSheet(
+            tasks = session.activities,
+            onDismiss = { showActivitiesSheet = false },
+        )
+    }
+
     val openTool = selectedTool
     if (openTool != null) {
         ToolDetailBottomSheet(

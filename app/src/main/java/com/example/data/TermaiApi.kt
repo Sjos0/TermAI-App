@@ -366,6 +366,17 @@ class TermaiApi(
         return call
     }
 
+
+    suspend fun getActivities(
+        baseUrl: String,
+        token: String,
+        sessionId: String,
+    ): Result<List<ActivityTask>> = withContext(Dispatchers.IO) {
+        val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+        val request = requestBuilder("$url/sessions/$sessionId/activities", token).get().build()
+        executeJson(request) { body -> parseActivitiesJson(body) }
+    }
+
     suspend fun stopGeneration(baseUrl: String, token: String, sessionId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
@@ -917,7 +928,24 @@ class TermaiApi(
                         .ifBlank { json?.optString("output").orEmpty() }
                         .ifBlank { json?.optString("result").orEmpty() }
                     val isSuccess = inferToolSuccess(output, payload, json)
-                    StreamEvent.Tool(name, detail, output, isSuccess)
+                    val activity = payload?.optString("activity").orEmpty()
+                        .ifBlank { json?.optString("activity").orEmpty() }
+                    val taskTitle = payload?.optString("taskTitle").orEmpty()
+                        .ifBlank { payload?.optString("task_title").orEmpty() }
+                        .ifBlank { json?.optString("taskTitle").orEmpty() }
+                        .ifBlank { json?.optString("task_title").orEmpty() }
+                    val toolCallId = payload?.optString("toolCallId").orEmpty()
+                        .ifBlank { json?.optString("tool_call_id").orEmpty() }
+                    val elapsedMs = if (payload?.has("elapsedMs") == true && !payload.isNull("elapsedMs")) {
+                        payload.optLong("elapsedMs")
+                    } else if (json?.has("elapsedMs") == true && !json.isNull("elapsedMs")) {
+                        json.optLong("elapsedMs")
+                    } else {
+                        null
+                    }
+                    val status = payload?.optString("status").orEmpty()
+                        .ifBlank { json?.optString("status").orEmpty() }
+                    StreamEvent.Tool(name, detail, output, isSuccess, activity, taskTitle, toolCallId, elapsedMs, status)
                 }
                 "approval_request" -> {
                     val id = json?.optString("approval_id").orEmpty()
@@ -1151,6 +1179,52 @@ class TermaiApi(
                 return trimmed.substring(tIndex + 1, tIndex + 6)
             }
             return trimmed.take(12)
+        }
+
+
+        internal fun parseActivityStatus(raw: String): ActivityStatus = when (raw.lowercase()) {
+            "succeeded", "success", "ok" -> ActivityStatus.SUCCEEDED
+            "failed", "error" -> ActivityStatus.FAILED
+            "denied" -> ActivityStatus.DENIED
+            "cancelled", "canceled" -> ActivityStatus.CANCELLED
+            else -> ActivityStatus.RUNNING
+        }
+
+        internal fun parseActivitiesJson(body: String): List<ActivityTask> {
+            val root = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+            val arr = root.optJSONArray("tasks") ?: return emptyList()
+            val tasks = mutableListOf<ActivityTask>()
+            for (i in 0 until arr.length()) {
+                val t = arr.optJSONObject(i) ?: continue
+                val stepsArr = t.optJSONArray("steps")
+                val steps = mutableListOf<ActivityStep>()
+                if (stepsArr != null) {
+                    for (j in 0 until stepsArr.length()) {
+                        val st = stepsArr.optJSONObject(j) ?: continue
+                        val elapsed = if (st.has("elapsed_ms") && !st.isNull("elapsed_ms")) {
+                            st.optLong("elapsed_ms")
+                        } else {
+                            null
+                        }
+                        steps += ActivityStep(
+                            toolCallId = st.optString("tool_call_id").ifBlank { "step_$j" },
+                            tool = st.optString("tool"),
+                            activity = st.optString("activity"),
+                            detail = st.optString("detail"),
+                            output = st.optString("output"),
+                            status = parseActivityStatus(st.optString("status")),
+                            elapsedMs = elapsed,
+                        )
+                    }
+                }
+                tasks += ActivityTask(
+                    runId = t.optString("run_id").ifBlank { "run_$i" },
+                    taskTitle = t.optString("task_title"),
+                    status = parseActivityStatus(t.optString("status")),
+                    steps = steps,
+                )
+            }
+            return tasks
         }
 
         internal fun parseRemoteConfig(body: String): RemoteTermAiConfig {

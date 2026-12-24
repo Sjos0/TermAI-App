@@ -111,6 +111,34 @@ sealed interface ChatItem {
 }
 
 @Immutable
+enum class ActivityStatus {
+    RUNNING,
+    SUCCEEDED,
+    FAILED,
+    DENIED,
+    CANCELLED,
+}
+
+@Immutable
+data class ActivityStep(
+    val toolCallId: String,
+    val tool: String,
+    val activity: String = "",
+    val detail: String = "",
+    val output: String = "",
+    val status: ActivityStatus = ActivityStatus.RUNNING,
+    val elapsedMs: Long? = null,
+)
+
+@Immutable
+data class ActivityTask(
+    val runId: String,
+    val taskTitle: String = "",
+    val status: ActivityStatus = ActivityStatus.RUNNING,
+    val steps: List<ActivityStep> = emptyList(),
+)
+
+@Immutable
 data class ChatSession(
     val id: String,
     val title: String,
@@ -120,6 +148,8 @@ data class ChatSession(
     val messages: List<ChatItem> = emptyList(),
     val thinkingPhase: String = "",
     val thinkingStartedAtMs: Long = 0L,
+    val activities: List<ActivityTask> = emptyList(),
+    val activeActivityLabel: String = "",
 )
 
 @Immutable
