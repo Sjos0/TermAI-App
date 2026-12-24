@@ -1,6 +1,13 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.util.Base64
+import com.example.ui.components.AgentAvatarCache
+import com.example.ui.components.AgentAvatarUiState
+import com.example.ui.components.avatarKindForExt
+import com.example.ui.components.avatarMaxBytesForKind
+import com.example.ui.components.normalizeAvatarExt
+
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiModel
