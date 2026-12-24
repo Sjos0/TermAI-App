@@ -255,53 +255,52 @@ fun ChatScreen(
                             }
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        Box(modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            // Avatar sempre visível, com o nome na pílula logo abaixo
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showActivitiesMenu = true },
+                                modifier = Modifier.clickable { showActivitiesMenu = true },
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                            Text(
-                                text = session.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = stringResource(
-                                    if (isOffline) {
-                                        R.string.chat_model_subtitle_offline_format
-                                    } else {
-                                        R.string.chat_model_subtitle_format
-                                    },
-                                    selectedModelName,
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isOffline) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (session.activeActivityLabel.isNotBlank()) {
+                                AgentAvatarView(
+                                    avatar = agentAvatar,
+                                    size = 64.dp,
+                                    contentDescription = agentName,
+                                )
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.padding(top = 4.dp),
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .testTag("chat_agent_pill"),
                                 ) {
-                                    Text(
-                                        text = session.activeActivityLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
-                                    )
+                                    // A pílula expande enquanto o agente está em atividade
+                                    Column(
+                                        modifier = Modifier
+                                            .animateContentSize()
+                                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            text = agentName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (session.activeActivityLabel.isNotBlank()) {
+                                            Text(
+                                                text = session.activeActivityLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
-                            }
                             }
                             DropdownMenu(
                                 expanded = showActivitiesMenu,
@@ -370,24 +369,6 @@ fun ChatScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
-                                AgentAvatarView(
-                                    avatar = agentAvatar,
-                                    size = 84.dp,
-                                    contentDescription = agentName,
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
-                                ) {
-                                    Text(
-                                        text = agentName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(18.dp))
                                 Text(
                                     text = stringResource(R.string.chat_welcome_title),
                                     style = MaterialTheme.typography.headlineSmall,
