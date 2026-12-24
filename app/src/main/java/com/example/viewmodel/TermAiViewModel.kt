@@ -177,7 +177,14 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                     )
                 }
                 // Gate estrito: só libera o chat depois que sessões reais também sincronizarem Online
-                val sessionsRes = api.getSessions(conn.serverUrl, conn.accessToken)
+                // Tenta de novo em falha de rede até o limite de 60s
+                var sessionsRes = api.getSessions(conn.serverUrl, conn.accessToken)
+                while (sessionsRes is TermaiApi.Result.Error && sessionsRes.isNetworkError &&
+                    sessionsRes.httpCode != 401 && sessionsRes.httpCode != 403
+                ) {
+                    delay(2000L)
+                    sessionsRes = api.getSessions(conn.serverUrl, conn.accessToken)
+                }
                 when (sessionsRes) {
                     is TermaiApi.Result.Success -> Triple(healthData, sessionsRes.data, null)
                     is TermaiApi.Result.Error -> Triple(healthData, null, sessionsRes.message)
