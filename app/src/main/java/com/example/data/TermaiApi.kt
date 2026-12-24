@@ -451,6 +451,58 @@ class TermaiApi(
         }
     }
 
+    data class AgentAvatarData(
+        val agentId: String,
+        val isDefault: Boolean,
+        val ext: String = "",
+        val mime: String = "",
+        val sizeBytes: Int = 0,
+        val hash: String = "",
+        val dataBase64: String = "",
+        val tooLargeForInline: Boolean = false,
+    )
+
+    suspend fun getAgentAvatar(
+        baseUrl: String,
+        token: String,
+        agentId: String,
+        metaOnly: Boolean = false,
+    ): Result<AgentAvatarData> = withContext(Dispatchers.IO) {
+        val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+        val qs = if (metaOnly) "?meta=1" else ""
+        val request = requestBuilder("$url/agents/$agentId/avatar$qs", token).get().build()
+        executeJson(request) { body -> Result.Success(parseAgentAvatarJson(body, agentId)) }
+    }
+
+    suspend fun uploadAgentAvatar(
+        baseUrl: String,
+        token: String,
+        agentId: String,
+        ext: String,
+        bytes: ByteArray,
+    ): Result<AgentAvatarData> = withContext(Dispatchers.IO) {
+        val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        val payload = JSONObject().apply {
+            put("ext", ext)
+            put("data_base64", b64)
+        }.toString()
+        val request = requestBuilder("$url/agents/$agentId/avatar", token)
+            .put(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeJson(request) { body -> Result.Success(parseAgentAvatarJson(body, agentId)) }
+    }
+
+    suspend fun deleteAgentAvatar(
+        baseUrl: String,
+        token: String,
+        agentId: String,
+    ): Result<AgentAvatarData> = withContext(Dispatchers.IO) {
+        val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+        val request = requestBuilder("$url/agents/$agentId/avatar", token).delete().build()
+        executeJson(request) { body -> Result.Success(parseAgentAvatarJson(body, agentId)) }
+    }
+
     suspend fun getActivities(
         baseUrl: String,
         token: String,
@@ -1579,6 +1631,20 @@ class TermaiApi(
                 file = o.optString("file", ""),
                 content = o.optString("content", ""),
                 revision = o.optString("revision", ""),
+            )
+        }
+
+        fun parseAgentAvatarJson(body: String, fallbackAgentId: String = "main"): AgentAvatarData {
+            val obj = JSONObject(body.ifBlank { "{}" })
+            return AgentAvatarData(
+                agentId = obj.optString("agent_id", fallbackAgentId),
+                isDefault = obj.optBoolean("is_default", true),
+                ext = obj.optString("ext", ""),
+                mime = obj.optString("mime", ""),
+                sizeBytes = obj.optInt("size_bytes", 0),
+                hash = obj.optString("hash", ""),
+                dataBase64 = obj.optString("data_base64", ""),
+                tooLargeForInline = obj.optBoolean("too_large_for_inline", false),
             )
         }
 

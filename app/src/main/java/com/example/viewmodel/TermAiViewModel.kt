@@ -1430,6 +1430,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                         it.copy(agents = it.agents.copy(isLoading = false, agents = list, selectedAgentId = selId))
                     }
                     loadAgentFile(selId, _uiState.value.agents.selectedFile)
+                    loadAgentAvatar(selId)
                 }
                 is TermaiApi.Result.Error -> {
                     _uiState.update {
@@ -1443,6 +1444,7 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
     fun selectAgent(agentId: String) {
         _uiState.update { it.copy(agents = it.agents.copy(selectedAgentId = agentId, conflict = null, feedbackMessage = null, errorMessage = null)) }
         loadAgentFile(agentId, _uiState.value.agents.selectedFile)
+        loadAgentAvatar(agentId)
     }
 
     fun selectAgentFile(file: String) {
@@ -1539,6 +1541,171 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
     fun resolveAgentConflictOverwrite() {
         val c = _uiState.value.agents.conflict ?: return
         saveAgentFile(c.localContent, c.serverRevision)
+    }
+
+
+    fun loadAgentAvatar(agentId: String = _uiState.value.agents.selectedAgentId) {
+        val conn = _uiState.value.connection
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) return
+        val ctx = getApplication<android.app.Application>()
+        viewModelScope.launch {
+            val cached = AgentAvatarCache.readCached(ctx, agentId)
+            val metaRes = api.getAgentAvatar(conn.serverUrl, conn.accessToken, agentId, metaOnly = true)
+            if (metaRes is TermaiApi.Result.Success) {
+                val meta = metaRes.data
+                if (meta.isDefault || meta.hash.isBlank()) {
+                    AgentAvatarCache.clear(ctx, agentId)
+                    _uiState.update { it.copy(agents = it.agents.copy(avatar = AgentAvatarUiState(isDefault = true))) }
+                    return@launch
+                }
+                if (cached != null && cached.second == meta.hash) {
+                    val file = java.io.File(ctx.cacheDir, "avatars/$agentId.${cached.first}")
+                    _uiState.update {
+                        it.copy(
+                            agents = it.agents.copy(
+                                avatar = AgentAvatarUiState(
+                                    isDefault = false,
+                                    ext = cached.first,
+                                    mime = meta.mime,
+                                    hash = cached.second,
+                                    sizeBytes = cached.third.size,
+                                    bytes = cached.third,
+                                    localPath = file.absolutePath,
+                                )
+                            )
+                        )
+                    }
+                    return@launch
+                }
+            }
+            when (val full = api.getAgentAvatar(conn.serverUrl, conn.accessToken, agentId, metaOnly = false)) {
+                is TermaiApi.Result.Success -> {
+                    val data = full.data
+                    if (data.isDefault || data.dataBase64.isBlank()) {
+                        if (data.tooLargeForInline) {
+                            _uiState.update {
+                                it.copy(
+                                    agents = it.agents.copy(
+                                        avatar = AgentAvatarUiState(
+                                            isDefault = true,
+                                            tooLargeForInline = true,
+                                            errorMessage = "Avatar grande demais para o relay (limite 1.4 MB).",
+                                        )
+                                    )
+                                )
+                            }
+                        } else {
+                            AgentAvatarCache.clear(ctx, agentId)
+                            _uiState.update { it.copy(agents = it.agents.copy(avatar = AgentAvatarUiState(isDefault = true))) }
+                        }
+                        return@launch
+                    }
+                    val bytes = runCatching { Base64.decode(data.dataBase64, Base64.DEFAULT) }.getOrNull() ?: return@launch
+                    val savedFile = AgentAvatarCache.write(ctx, agentId, data.ext, data.hash, bytes)
+                    _uiState.update {
+                        it.copy(
+                            agents = it.agents.copy(
+                                avatar = AgentAvatarUiState(
+                                    isDefault = false,
+                                    ext = data.ext,
+                                    mime = data.mime,
+                                    hash = data.hash,
+                                    sizeBytes = bytes.size,
+                                    bytes = bytes,
+                                    localPath = savedFile.absolutePath,
+                                )
+                            )
+                        )
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    // Mantém o mascote padrão sem interromper o chat
+                }
+            }
+        }
+    }
+
+    fun uploadAgentAvatar(ext: String, bytes: ByteArray) {
+        val conn = _uiState.value.connection
+        val agentId = _uiState.value.agents.selectedAgentId
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) return
+        val cleanExt = normalizeAvatarExt(ext)
+        val kind = avatarKindForExt(cleanExt)
+        if (kind == null) {
+            _uiState.update {
+                it.copy(agents = it.agents.copy(avatar = it.agents.avatar.copy(errorMessage = "Formato não suportado (.$cleanExt).")))
+            }
+            return
+        }
+        val maxBytes = avatarMaxBytesForKind(kind)
+        if (bytes.size > maxBytes) {
+            _uiState.update {
+                it.copy(agents = it.agents.copy(avatar = it.agents.avatar.copy(errorMessage = "Arquivo grande demais para $kind.")))
+            }
+            return
+        }
+        val ctx = getApplication<android.app.Application>()
+        _uiState.update { it.copy(agents = it.agents.copy(avatar = it.agents.avatar.copy(isUploading = true, errorMessage = null, feedbackMessage = null))) }
+        viewModelScope.launch {
+            when (val res = api.uploadAgentAvatar(conn.serverUrl, conn.accessToken, agentId, cleanExt, bytes)) {
+                is TermaiApi.Result.Success -> {
+                    val data = res.data
+                    val savedFile = AgentAvatarCache.write(ctx, agentId, data.ext, data.hash, bytes)
+                    _uiState.update {
+                        it.copy(
+                            agents = it.agents.copy(
+                                avatar = AgentAvatarUiState(
+                                    isUploading = false,
+                                    isDefault = false,
+                                    ext = data.ext,
+                                    mime = data.mime,
+                                    hash = data.hash,
+                                    sizeBytes = bytes.size,
+                                    bytes = bytes,
+                                    localPath = savedFile.absolutePath,
+                                    feedbackMessage = "Avatar atualizado na VPS.",
+                                )
+                            )
+                        )
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update {
+                        it.copy(agents = it.agents.copy(avatar = it.agents.avatar.copy(isUploading = false, errorMessage = res.message)))
+                    }
+                }
+            }
+        }
+    }
+
+    fun resetAgentAvatar() {
+        val conn = _uiState.value.connection
+        val agentId = _uiState.value.agents.selectedAgentId
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) return
+        val ctx = getApplication<android.app.Application>()
+        _uiState.update { it.copy(agents = it.agents.copy(avatar = it.agents.avatar.copy(isUploading = true, errorMessage = null, feedbackMessage = null))) }
+        viewModelScope.launch {
+            when (val res = api.deleteAgentAvatar(conn.serverUrl, conn.accessToken, agentId)) {
+                is TermaiApi.Result.Success -> {
+                    AgentAvatarCache.clear(ctx, agentId)
+                    _uiState.update {
+                        it.copy(
+                            agents = it.agents.copy(
+                                avatar = AgentAvatarUiState(
+                                    isDefault = true,
+                                    feedbackMessage = "Avatar voltou ao padrão.",
+                                )
+                            )
+                        )
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update {
+                        it.copy(agents = it.agents.copy(avatar = it.agents.avatar.copy(isUploading = false, errorMessage = res.message)))
+                    }
+                }
+            }
+        }
     }
 
     fun clearAgentFeedback() {

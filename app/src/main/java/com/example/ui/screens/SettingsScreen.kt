@@ -84,6 +84,8 @@ fun SettingsScreen(
     onResolveAgentConflictReload: () -> Unit = {},
     onResolveAgentConflictOverwrite: () -> Unit = {},
     onClearAgentFeedback: () -> Unit = {},
+    onUploadAgentAvatar: (ext: String, bytes: ByteArray) -> Unit = { _, _ -> },
+    onResetAgentAvatar: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -408,6 +410,8 @@ fun SettingsScreen(
                     onResolveConflictReload = onResolveAgentConflictReload,
                     onResolveConflictOverwrite = onResolveAgentConflictOverwrite,
                     onClearFeedback = onClearAgentFeedback,
+                    onUploadAvatar = onUploadAgentAvatar,
+                    onResetAvatar = onResetAgentAvatar,
                 )
             }
 

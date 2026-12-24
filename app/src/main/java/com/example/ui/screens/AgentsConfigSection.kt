@@ -33,6 +33,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AgentInfo
+import android.webkit.MimeTypeMap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import com.example.ui.components.AgentAvatarUiState
+import com.example.ui.components.AgentAvatarView
 import com.example.ui.components.TermAiCardContainer
 import org.json.JSONObject
 
@@ -57,6 +63,7 @@ data class AgentsUiState(
     val conflict: AgentConflictState? = null,
     val feedbackMessage: String? = null,
     val errorMessage: String? = null,
+    val avatar: AgentAvatarUiState = AgentAvatarUiState(),
 )
 
 fun parseJsonFields(raw: String, keys: List<String>): Map<String, String> {
@@ -80,6 +87,8 @@ fun AgentsConfigSection(
     onResolveConflictReload: () -> Unit,
     onResolveConflictOverwrite: () -> Unit,
     onClearFeedback: () -> Unit,
+    onUploadAvatar: (ext: String, bytes: ByteArray) -> Unit = { _, _ -> },
+    onResetAvatar: () -> Unit = {},
 ) {
     var draftText by remember(state.selectedAgentId, state.selectedFile, state.revision) {
         mutableStateOf(state.content)
@@ -108,7 +117,81 @@ fun AgentsConfigSection(
         }
     }
 
+    val context = LocalContext.current
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val mime = context.contentResolver.getType(uri) ?: ""
+            val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+                ?: uri.lastPathSegment?.substringAfterLast('.', "")
+                ?: ""
+            val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) {
+                onUploadAvatar(ext.ifBlank { "png" }, bytes)
+            }
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TermAiCardContainer(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AgentAvatarView(
+                        avatar = state.avatar,
+                        size = 56.dp,
+                        contentDescription = "Avatar do agente",
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Avatar do agente",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                        Text(
+                            text = if (state.avatar.isDefault) "Padrão (mascote do TermAI)" else "Personalizado (.${state.avatar.ext})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "SVG até 200 KB · foto até 2 MB · vídeo até 5 MB",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { avatarPicker.launch("*/*") },
+                        enabled = !state.avatar.isUploading,
+                    ) {
+                        if (state.avatar.isUploading) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("Trocar avatar")
+                        }
+                    }
+                    if (!state.avatar.isDefault) {
+                        OutlinedButton(
+                            onClick = onResetAvatar,
+                            enabled = !state.avatar.isUploading,
+                        ) {
+                            Text("Voltar ao padrão")
+                        }
+                    }
+                }
+                state.avatar.feedbackMessage?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+                state.avatar.errorMessage?.let { err ->
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

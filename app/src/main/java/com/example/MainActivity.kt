@@ -241,6 +241,8 @@ internal fun TermAiAppRoot(
                         ChatScreen(
                             session = session,
                             selectedModelName = uiState.selectedModel?.name ?: "TermAI",
+                                agentAvatar = uiState.agents.avatar,
+                                agentName = uiState.agents.agents.firstOrNull { it.id == uiState.agents.selectedAgentId }?.name ?: "TermAI",
                             draftText = uiState.chatDraft,
                             isLoadingMessages = uiState.isLoadingMessages,
                             offlineBannerMessage = uiState.offlineBannerMessage,
@@ -466,6 +468,8 @@ private fun MainShellContainer(
                             ChatScreen(
                                 session = activeSession,
                                 selectedModelName = uiState.selectedModel?.name ?: "TermAI",
+                                agentAvatar = uiState.agents.avatar,
+                                agentName = uiState.agents.agents.firstOrNull { it.id == uiState.agents.selectedAgentId }?.name ?: "TermAI",
                                 draftText = uiState.chatDraft,
                                 isLoadingMessages = uiState.isLoadingMessages && uiState.activeSessionId != null,
                                 offlineBannerMessage = uiState.offlineBannerMessage,
@@ -529,6 +533,8 @@ private fun MainShellContainer(
                                 onResolveAgentConflictReload = viewModel::resolveAgentConflictReload,
                                 onResolveAgentConflictOverwrite = viewModel::resolveAgentConflictOverwrite,
                                 onClearAgentFeedback = viewModel::clearAgentFeedback,
+                        onUploadAgentAvatar = viewModel::uploadAgentAvatar,
+                        onResetAgentAvatar = viewModel::resetAgentAvatar,
                             )
                         }
                     }
