@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.ui.screens.AgentsUiState
+
 import androidx.compose.runtime.Immutable
 
 sealed interface AppRoute {
@@ -209,6 +211,7 @@ data class TermAiUiState(
     val lastSyncTime: String = "",
     val chatDraft: String = "",
     val remoteConfig: RemoteConfigState = RemoteConfigState(),
+    val agents: AgentsUiState = AgentsUiState(),
     val startupStatus: StartupConnectStatus = StartupConnectStatus.READY,
     val startupError: String? = null,
 ) {

@@ -76,6 +76,14 @@ fun SettingsScreen(
     onRefreshRemoteConfig: () -> Unit = {},
     onUpdateRemoteConfig: (JSONObject, String) -> Unit = { _, _ -> },
     onClearRemoteConfigFeedback: () -> Unit = {},
+    agentsState: AgentsUiState = AgentsUiState(),
+    onLoadAgents: () -> Unit = {},
+    onSelectAgent: (String) -> Unit = {},
+    onSelectAgentFile: (String) -> Unit = {},
+    onSaveAgentFile: (String, String) -> Unit = { _, _ -> },
+    onResolveAgentConflictReload: () -> Unit = {},
+    onResolveAgentConflictOverwrite: () -> Unit = {},
+    onClearAgentFeedback: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -386,6 +394,20 @@ fun SettingsScreen(
                     onRefresh = onRefreshRemoteConfig,
                     onUpdate = onUpdateRemoteConfig,
                     onClearFeedback = onClearRemoteConfigFeedback,
+                )
+            }
+
+            // Seção: Agentes e identidade (Fase 3 #31)
+            item(key = "section_agents") {
+                AgentsConfigSection(
+                    state = agentsState,
+                    onLoadAgents = onLoadAgents,
+                    onSelectAgent = onSelectAgent,
+                    onSelectFile = onSelectAgentFile,
+                    onSaveFile = onSaveAgentFile,
+                    onResolveConflictReload = onResolveAgentConflictReload,
+                    onResolveConflictOverwrite = onResolveAgentConflictOverwrite,
+                    onClearFeedback = onClearAgentFeedback,
                 )
             }
 
