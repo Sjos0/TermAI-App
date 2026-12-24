@@ -440,7 +440,7 @@ class TermaiApi(
                 }
                 if (!response.isSuccessful) {
                     return@withContext Result.Error(
-                        message = parseErrorMessage(body).ifBlank { "Erro HTTP ${response.code}" },
+                        message = mapHttpError(response.code, body),
                         httpCode = response.code,
                     )
                 }
