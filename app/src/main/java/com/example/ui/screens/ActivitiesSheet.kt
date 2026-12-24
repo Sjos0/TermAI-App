@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -108,6 +111,10 @@ fun ActivitiesModalSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
+        // Voltar do sistema sobe um nível em vez de sair da tela
+        BackHandler(enabled = selectedTask != null || selectedStep != null) {
+            if (selectedStep != null) selectedStep = null else selectedTask = null
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -147,7 +154,7 @@ fun ActivitiesModalSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(bottom = 24.dp),
                 ) {
-                    items(selectedTask!!.steps, key = { it.toolCallId }) { step ->
+                    itemsIndexed(selectedTask!!.steps, key = { i, it -> "$i-${it.toolCallId}" }) { _, step ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -188,7 +195,7 @@ fun ActivitiesModalSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(bottom = 24.dp),
                 ) {
-                    items(tasks.asReversed(), key = { it.runId }) { task ->
+                    itemsIndexed(tasks.asReversed(), key = { i, it -> "$i-${it.runId}" }) { _, task ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -229,6 +236,7 @@ private fun StepDetailContent(step: ActivityStep) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

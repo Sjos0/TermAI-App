@@ -15,8 +15,8 @@ android {
     applicationId = "com.aistudio.termairemoto.kqzpxm"
     minSdk = 26
     targetSdk = 37
-    versionCode = 20
-    versionName = "1.0.19"
+    versionCode = 21
+    versionName = "1.0.20"
 
     ndk {
       // Moto G8 Play (Android 10, armv7) obrigatório; arm64-v8a opcional
