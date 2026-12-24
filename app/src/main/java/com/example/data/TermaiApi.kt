@@ -43,6 +43,25 @@ import org.json.JSONObject
  *
  * Segurança: nunca imprime token ou conteúdo de conversa em logs.
  */
+
+data class AgentInfo(
+    val id: String,
+    val name: String,
+    val workspace: String = "",
+)
+
+data class AgentFileData(
+    val agentId: String,
+    val file: String,
+    val content: String,
+    val revision: String,
+)
+
+sealed class AgentSaveOutcome {
+    data class Saved(val data: AgentFileData) : AgentSaveOutcome()
+    data class Conflict(val currentRevision: String, val currentContent: String) : AgentSaveOutcome()
+}
+
 class TermaiApi(
     private val client: OkHttpClient = defaultClient(),
     private val streamClient: OkHttpClient = defaultStreamClient(),
@@ -376,6 +395,61 @@ class TermaiApi(
         return call
     }
 
+
+
+    suspend fun getAgents(baseUrl: String, token: String): Result<List<AgentInfo>> =
+        withContext(Dispatchers.IO) {
+            val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+            val request = requestBuilder("$url/agents", token).get().build()
+            executeJson(request) { body -> Result.Success(parseAgentsJson(body)) }
+        }
+
+    suspend fun getAgentFile(
+        baseUrl: String,
+        token: String,
+        agentId: String,
+        file: String,
+    ): Result<AgentFileData> = withContext(Dispatchers.IO) {
+        val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+        val request = requestBuilder("$url/agents/$agentId/files/$file", token).get().build()
+        executeJson(request) { body -> Result.Success(parseAgentFileJson(body)) }
+    }
+
+    suspend fun saveAgentFile(
+        baseUrl: String,
+        token: String,
+        agentId: String,
+        file: String,
+        content: String,
+        revision: String,
+    ): Result<AgentSaveOutcome> = withContext(Dispatchers.IO) {
+        val url = normalizeBaseUrl(baseUrl) ?: return@withContext invalidUrlError()
+        val payload = JSONObject().apply {
+            put("content", content)
+            if (revision.isNotBlank()) put("revision", revision)
+        }.toString()
+        val request = requestBuilder("$url/agents/$agentId/files/$file", token)
+            .put(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.code == 409) {
+                    val outcome = parseAgentConflictJson(body)
+                    if (outcome != null) return@withContext Result.Success(outcome)
+                }
+                if (!response.isSuccessful) {
+                    return@withContext Result.Error(
+                        message = mapHttpError(response.code, body),
+                        httpCode = response.code,
+                    )
+                }
+                Result.Success(AgentSaveOutcome.Saved(parseAgentFileJson(body)))
+            }
+        } catch (e: IOException) {
+            Result.Error(mapNetworkError(e), isNetworkError = true)
+        }
+    }
 
     suspend fun getActivities(
         baseUrl: String,
@@ -1483,6 +1557,39 @@ class TermaiApi(
                 put("primary", primary.trim())
                 put("fallbacks", JSONArray(fallbacks.map { it.trim() }.filter { it.isNotEmpty() }))
             }
+
+
+        fun parseAgentsJson(body: String): List<AgentInfo> {
+            val arr = extractArray(body, "agents")
+            val out = mutableListOf<AgentInfo>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").trim()
+                if (id.isNotEmpty()) {
+                    out.add(AgentInfo(id = id, name = o.optString("name", id), workspace = o.optString("workspace", "")))
+                }
+            }
+            return out
+        }
+
+        fun parseAgentFileJson(body: String): AgentFileData {
+            val o = parseObjectOrEmpty(body)
+            return AgentFileData(
+                agentId = o.optString("agent_id", "main"),
+                file = o.optString("file", ""),
+                content = o.optString("content", ""),
+                revision = o.optString("revision", ""),
+            )
+        }
+
+        fun parseAgentConflictJson(body: String): AgentSaveOutcome.Conflict? {
+            val o = runCatching { JSONObject(body) }.getOrNull() ?: return null
+            val rev = o.optString("current_revision", "")
+            val content = o.optString("current_content", "")
+            return if (rev.isNotEmpty() || content.isNotEmpty()) {
+                AgentSaveOutcome.Conflict(currentRevision = rev, currentContent = content)
+            } else null
+        }
 
         private fun parseObjectOrEmpty(body: String): JSONObject =
             runCatching { JSONObject(body.ifBlank { "{}" }) }.getOrDefault(JSONObject())

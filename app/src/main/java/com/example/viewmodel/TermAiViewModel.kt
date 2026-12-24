@@ -30,6 +30,8 @@ import com.example.data.SettingsState
 import com.example.data.StartupConnectStatus
 import com.example.data.TermAiUiState
 import com.example.data.TermaiApi
+import com.example.data.AgentSaveOutcome
+import com.example.ui.screens.AgentConflictState
 import com.example.data.TermaiNotifications
 import com.example.data.TokenStorage
 import com.example.data.connectedToGateway
@@ -1412,6 +1414,135 @@ class TermAiViewModel @JvmOverloads constructor(application: Application, gatewa
                 }
             }
         }
+    }
+
+    fun loadAgents() {
+        val conn = _uiState.value.connection
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) return
+        _uiState.update { it.copy(agents = it.agents.copy(isLoading = true, errorMessage = null, feedbackMessage = null)) }
+        viewModelScope.launch {
+            when (val res = api.getAgents(conn.serverUrl, conn.accessToken)) {
+                is TermaiApi.Result.Success -> {
+                    val list = res.data
+                    val selId = _uiState.value.agents.selectedAgentId.takeIf { id -> list.any { it.id == id } }
+                        ?: list.firstOrNull()?.id ?: "main"
+                    _uiState.update {
+                        it.copy(agents = it.agents.copy(isLoading = false, agents = list, selectedAgentId = selId))
+                    }
+                    loadAgentFile(selId, _uiState.value.agents.selectedFile)
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update {
+                        it.copy(agents = it.agents.copy(isLoading = false, errorMessage = res.message))
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectAgent(agentId: String) {
+        _uiState.update { it.copy(agents = it.agents.copy(selectedAgentId = agentId, conflict = null, feedbackMessage = null, errorMessage = null)) }
+        loadAgentFile(agentId, _uiState.value.agents.selectedFile)
+    }
+
+    fun selectAgentFile(file: String) {
+        _uiState.update { it.copy(agents = it.agents.copy(selectedFile = file, conflict = null, feedbackMessage = null, errorMessage = null)) }
+        loadAgentFile(_uiState.value.agents.selectedAgentId, file)
+    }
+
+    private fun loadAgentFile(agentId: String, file: String) {
+        val conn = _uiState.value.connection
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) return
+        _uiState.update { it.copy(agents = it.agents.copy(isLoading = true, errorMessage = null)) }
+        viewModelScope.launch {
+            when (val res = api.getAgentFile(conn.serverUrl, conn.accessToken, agentId, file)) {
+                is TermaiApi.Result.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            agents = it.agents.copy(
+                                isLoading = false,
+                                content = res.data.content,
+                                revision = res.data.revision,
+                                conflict = null,
+                            )
+                        )
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update { it.copy(agents = it.agents.copy(isLoading = false, errorMessage = res.message)) }
+                }
+            }
+        }
+    }
+
+    fun saveAgentFile(content: String, revision: String) {
+        val conn = _uiState.value.connection
+        val st = _uiState.value.agents
+        if (conn.serverUrl.isBlank() || conn.accessToken.isBlank()) return
+        _uiState.update { it.copy(agents = it.agents.copy(isSaving = true, errorMessage = null, feedbackMessage = null)) }
+        viewModelScope.launch {
+            when (val res = api.saveAgentFile(conn.serverUrl, conn.accessToken, st.selectedAgentId, st.selectedFile, content, revision)) {
+                is TermaiApi.Result.Success -> {
+                    when (val out = res.data) {
+                        is AgentSaveOutcome.Saved -> {
+                            _uiState.update {
+                                it.copy(
+                                    agents = it.agents.copy(
+                                        isSaving = false,
+                                        content = out.data.content,
+                                        revision = out.data.revision,
+                                        conflict = null,
+                                        feedbackMessage = "Salvo na VPS.",
+                                    )
+                                )
+                            }
+                        }
+                        is AgentSaveOutcome.Conflict -> {
+                            _uiState.update {
+                                it.copy(
+                                    agents = it.agents.copy(
+                                        isSaving = false,
+                                        conflict = AgentConflictState(
+                                            serverRevision = out.currentRevision,
+                                            serverContent = out.currentContent,
+                                            localContent = content,
+                                        ),
+                                        errorMessage = "Conflito detectado. Compare as versões abaixo.",
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                is TermaiApi.Result.Error -> {
+                    _uiState.update { it.copy(agents = it.agents.copy(isSaving = false, errorMessage = res.message)) }
+                }
+            }
+        }
+    }
+
+    fun resolveAgentConflictReload() {
+        val c = _uiState.value.agents.conflict ?: return
+        _uiState.update {
+            it.copy(
+                agents = it.agents.copy(
+                    content = c.serverContent,
+                    revision = c.serverRevision,
+                    conflict = null,
+                    errorMessage = null,
+                    feedbackMessage = "Versão do servidor recarregada.",
+                )
+            )
+        }
+    }
+
+    fun resolveAgentConflictOverwrite() {
+        val c = _uiState.value.agents.conflict ?: return
+        saveAgentFile(c.localContent, c.serverRevision)
+    }
+
+    fun clearAgentFeedback() {
+        _uiState.update { it.copy(agents = it.agents.copy(feedbackMessage = null, errorMessage = null)) }
     }
 
     fun clearRemoteConfigFeedback() {

@@ -521,6 +521,14 @@ private fun MainShellContainer(
                                 onRefreshRemoteConfig = viewModel::loadRemoteConfig,
                                 onUpdateRemoteConfig = viewModel::updateRemoteConfig,
                                 onClearRemoteConfigFeedback = viewModel::clearRemoteConfigFeedback,
+                                agentsState = uiState.agents,
+                                onLoadAgents = viewModel::loadAgents,
+                                onSelectAgent = viewModel::selectAgent,
+                                onSelectAgentFile = viewModel::selectAgentFile,
+                                onSaveAgentFile = viewModel::saveAgentFile,
+                                onResolveAgentConflictReload = viewModel::resolveAgentConflictReload,
+                                onResolveAgentConflictOverwrite = viewModel::resolveAgentConflictOverwrite,
+                                onClearAgentFeedback = viewModel::clearAgentFeedback,
                             )
                         }
                     }
